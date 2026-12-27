@@ -31,6 +31,8 @@ public class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionMiddlewa
             KeyNotFoundException => (HttpStatusCode.NotFound, "NOT_FOUND", exception.Message),
             InvalidOperationException e when e.Message.StartsWith("CONFLICT:") =>
                 (HttpStatusCode.Conflict, "CONFLICT", e.Message[9..].TrimStart()),
+            InvalidOperationException e when e.Message.StartsWith("FORBIDDEN:") =>
+                (HttpStatusCode.Forbidden, "FORBIDDEN", e.Message[10..].TrimStart()),
             ArgumentException e => (HttpStatusCode.UnprocessableEntity, "VALIDATION_ERROR", e.Message),
             MapsUnavailableException e => (HttpStatusCode.ServiceUnavailable, "MAPS_UNAVAILABLE", e.Message),
             SmsUnavailableException e => (HttpStatusCode.ServiceUnavailable, "SMS_UNAVAILABLE", e.Message),
