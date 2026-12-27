@@ -1,7 +1,9 @@
 using FluentAssertions;
 using Hangfire;
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Driver.Queries;
+using Izigo.Application.Features.Realtime.Dtos;
 using Izigo.Application.Tests.Helpers;
 using Izigo.Domain.Entities;
 using Izigo.Domain.Enums;
@@ -45,16 +47,32 @@ public class RideTestFindingsTests
         new GetJobOfferHandler(db, new Mock<IJobDispatcher>().Object, FakeServices.DispatchSettings())
             .Handle(new GetJobOfferQuery(driverId), default);
 
-    private static async Task Dispatch(ApplicationDbContext db, Trip trip)
+    private static async Task Dispatch(ApplicationDbContext db, Trip trip, IRealtimeService? live = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["DispatchDefaults:BatchWindowSeconds"] = "0" }).Build();
         var job = new DomainBackgroundJob { Type = $"dispatch:{trip.Id}", Status = "queued" };
         db.BackgroundJobs.Add(job);
         await db.SaveChangesAsync();
-        await new DispatchJobProcessor(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.Geo(),
+        await new DispatchJobProcessor(db, live ?? FakeServices.Realtime(), FakeServices.Push(), FakeServices.Geo(),
             new Mock<IBackgroundJobClient>().Object, config, NullLogger<DispatchJobProcessor>.Instance)
             .ProcessAsync(job.Id, default);
+    }
+
+    [Fact]
+    public async Task The_live_offer_names_the_stops_and_the_vehicle()
+    {
+        var (db, trip, _) = await Setup();
+        using var _db = db;
+        trip.StopsJson = TripStops.Write([new TripStop("Market", 9.516, -13.704)]);
+        await db.SaveChangesAsync();
+        var live = new Mock<IRealtimeService>();
+
+        await Dispatch(db, trip, live.Object);
+
+        var offer = live.Invocations.SelectMany(i => i.Arguments).OfType<JobOfferedEvent>().Should().ContainSingle().Subject;
+        offer.Stops!.Single().Label.Should().Be("Market");
+        offer.ClassCode.Should().Be("zencar");
     }
 
     [Fact]

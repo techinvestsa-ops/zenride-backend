@@ -192,7 +192,7 @@ internal static class JobDetailMapper
 
 // ── Shared offer mapper ───────────────────────────────────────────────────────
 
-internal static class JobOfferMapper
+public static class JobOfferMapper
 {
     /// <param name="offerExpiresInSec">Seconds the driver has left to answer.
     /// Must match the server-side expiry, or the app's countdown lies.</param>

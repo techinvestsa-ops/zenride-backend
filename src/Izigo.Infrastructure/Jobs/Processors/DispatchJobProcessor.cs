@@ -3,6 +3,7 @@ using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Features.Admin.Realtime;
 using Izigo.Application.Features.Dispatch;
+using Izigo.Application.Features.Driver.Queries;
 using Izigo.Application.Features.Packages.Helpers;
 using Izigo.Application.Features.Rides.Helpers;
 using Izigo.Application.Features.Realtime.Dtos;
@@ -533,7 +534,9 @@ public class DispatchJobProcessor(
             SubLabel:          null,
             EncodedPolyline:   trip.EncodedPolyline,
             TripDistanceM:     trip.DistanceM,
-            TripDurationS:     trip.DurationS
+            TripDurationS:     trip.DurationS,
+            ClassCode:         trip.ServiceClass.ToString().ToLower(),
+            Stops:             JobOfferMapper.Stops(trip)
         );
 
         await realtime.PublishToDriverAsync(offer.DriverUserId, "job.offered", offerPayload, ct);

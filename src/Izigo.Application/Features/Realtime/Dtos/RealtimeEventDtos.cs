@@ -84,7 +84,10 @@ public record JobOfferedEvent(
     string? EncodedPolyline,
     // DistanceKm and EtaMin above are to the pickup; these are the trip itself.
     int? TripDistanceM = null,
-    int? TripDurationS = null
+    int? TripDurationS = null,
+    // The driver decides on these, so they come with the offer itself.
+    string? ClassCode = null,
+    Driver.Dtos.JobStopDto[]? Stops = null
 );
 public record JobLocationInfo(string Label, double Lat, double Lng);
 public record JobCustomerInfo(string FirstName, double Rating);
