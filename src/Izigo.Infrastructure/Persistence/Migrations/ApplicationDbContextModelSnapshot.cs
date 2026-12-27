@@ -522,6 +522,7 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint");
 
                     b.Property<int>("SeatsTaken")
+                        .IsConcurrencyToken()
                         .HasColumnType("int");
 
                     b.Property<int>("SeatsTotal")
@@ -1172,6 +1173,7 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint");
 
                     b.Property<long>("AvailableBalance")
+                        .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
                     b.Property<DateTime>("CreatedAt")
@@ -1198,6 +1200,7 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint");
 
                     b.Property<long>("PendingCashSettlement")
+                        .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
                     b.Property<DateTime>("UpdatedAt")
@@ -1891,6 +1894,7 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("Status")
+                        .IsConcurrencyToken()
                         .HasColumnType("int");
 
                     b.Property<DateTime>("UpdatedAt")
@@ -1960,6 +1964,7 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("Status")
+                        .IsConcurrencyToken()
                         .HasColumnType("int");
 
                     b.Property<DateTime>("UpdatedAt")
@@ -2214,6 +2219,7 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<bool>("IsUsed")
+                        .IsConcurrencyToken()
                         .HasColumnType("bit");
 
                     b.Property<string>("OptionsJson")
@@ -2836,6 +2842,7 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint");
 
                     b.Property<string>("DriverId")
+                        .IsConcurrencyToken()
                         .HasColumnType("nvarchar(450)");
 
                     b.Property<string>("DropoffLabel")
@@ -2893,6 +2900,7 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("JobState")
+                        .IsConcurrencyToken()
                         .HasColumnType("int");
 
                     b.Property<string>("Market")
@@ -3375,6 +3383,7 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(450)");
 
                     b.Property<long>("Balance")
+                        .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
                     b.Property<DateTime>("CreatedAt")

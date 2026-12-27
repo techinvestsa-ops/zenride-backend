@@ -35,6 +35,7 @@ try
         {
             opts.JsonSerializerOptions.PropertyNamingPolicy =
                 System.Text.Json.JsonNamingPolicy.SnakeCaseLower;
+            opts.JsonSerializerOptions.Converters.Add(new Izigo.Application.Common.Json.UtcDateTimeConverter());
             opts.JsonSerializerOptions.DefaultIgnoreCondition =
                 System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull;
         });
@@ -51,6 +52,7 @@ try
     {
         options.PayloadSerializerOptions.PropertyNamingPolicy =
             System.Text.Json.JsonNamingPolicy.SnakeCaseLower;
+        options.PayloadSerializerOptions.Converters.Add(new Izigo.Application.Common.Json.UtcDateTimeConverter());
     });
 
     // With more than one API instance, connections are spread across servers

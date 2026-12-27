@@ -506,7 +506,7 @@ public class DispatchJobProcessor(
         var distKm = offer.RoadM / 1000.0;
         var etaMin = Math.Max(1, (int)Math.Ceiling(offer.RoadS / 60.0));
         var rider = await db.Users.FindAsync([trip.RiderId], ct);
-        var earnings = EstimateEarnings(trip);
+        var earnings = await DriverShare.EstimateAsync(db, trip, ct);
 
         logger.LogInformation(
             "[Dispatch] trip={TripId} → offered to driver={DriverId} road={Dist:F1}km eta={Eta}min",
@@ -616,12 +616,6 @@ public class DispatchJobProcessor(
         var dlat = (double)(lat1 - lat2);
         var dlng = (double)(lng1 - lng2);
         return (int)(Math.Sqrt(dlat * dlat + dlng * dlng) * MetersPerDegree);
-    }
-
-    private static long EstimateEarnings(Trip trip)
-    {
-        var gross = trip.FareGross + trip.FareServiceFee - trip.FareDiscount;
-        return (long)(gross * 0.75m);
     }
 
     private sealed record DriverCand(

@@ -213,7 +213,18 @@ public class GetJobOfferHandler(
             var dlng = (double)(dp.LastLng.Value - trip.PickupLng);
             pickupDistM = (int)(Math.Sqrt(dlat * dlat + dlng * dlng) * 111_320);
         }
-        return JobOfferMapper.ToOffer(trip, pickupDistM, remaining);
+        var rider = await db.Users
+            .Where(u => u.Id == trip.RiderId)
+            .Select(u => new { u.FirstName, u.Rating })
+            .FirstOrDefaultAsync(ct);
+        return JobOfferMapper.ToOffer(trip, pickupDistM, remaining) with
+        {
+            EstimatedEarnings = await DriverShare.EstimateAsync(db, trip, ct),
+            // About 20 km/h through town.
+            PickupEtaMin   = Math.Max(1, (int)Math.Ceiling(pickupDistM / 333.0)),
+            CustomerName   = rider?.FirstName,
+            CustomerRating = (double?)rider?.Rating,
+        };
     }
 
     /// <summary>A driver with a destination set only takes trips towards it.</summary>

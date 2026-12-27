@@ -121,13 +121,37 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         base.OnModelCreating(modelBuilder);
     }
 
-    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         foreach (var entry in ChangeTracker.Entries<Domain.Common.BaseEntity>())
         {
             if (entry.State == EntityState.Modified)
                 entry.Entity.UpdatedAt = DateTime.UtcNow;
         }
-        return base.SaveChangesAsync(cancellationToken);
+        await LinkVehiclesToProfilesAsync(cancellationToken);
+        return await base.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Vehicles are stored under the driver's user id, while
+    /// <see cref="DriverProfile.Vehicles"/> follows its own key. Without this
+    /// link the rider never sees the car or its plate.
+    /// </summary>
+    private async Task LinkVehiclesToProfilesAsync(CancellationToken ct)
+    {
+        var unlinked = ChangeTracker.Entries<Vehicle>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified &&
+                        e.Property<string?>("DriverProfileId").CurrentValue is null)
+            .ToList();
+        foreach (var entry in unlinked)
+        {
+            var owner = entry.Entity.DriverId;
+            var profileId = await DriverProfiles
+                .Where(d => d.UserId == owner || d.Id == owner)
+                .Select(d => d.Id)
+                .FirstOrDefaultAsync(ct);
+            if (profileId is not null)
+                entry.Property<string?>("DriverProfileId").CurrentValue = profileId;
+        }
     }
 }

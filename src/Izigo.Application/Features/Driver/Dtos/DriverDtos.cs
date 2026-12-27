@@ -52,7 +52,12 @@ public record JobOfferDto(
     string PaymentMethod,
     int OfferExpiresInSec,  // seconds left to answer
     string? NoteToDriver,
-    JobStopDto[]? Stops = null
+    JobStopDto[]? Stops = null,
+    // Same facts as the live job.offered event, so both show the same card.
+    long? EstimatedEarnings = null,
+    int? PickupEtaMin = null,
+    string? CustomerName = null,
+    double? CustomerRating = null
 );
 
 /// <summary>A stop on the way, in visit order; Reached once the driver tapped Arrived.</summary>
