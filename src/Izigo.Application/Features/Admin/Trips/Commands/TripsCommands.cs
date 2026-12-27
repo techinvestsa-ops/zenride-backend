@@ -37,8 +37,10 @@ public class RefundTripHandler(IApplicationDbContext db, IAuditService audit)
         if (trip is null) return new(false, "TRIP_NOT_FOUND");
         if (trip.JobState != JobState.Completed) return new(false, "TRIP_NOT_COMPLETED");
 
-        var refundAmount = cmd.Amount ?? trip.FareGross;
-        if (refundAmount > trip.FareGross || refundAmount <= 0)
+        // Never more than the rider paid: a promo was ZenRide's money.
+        var paid = trip.FareGross - trip.FareDiscount;
+        var refundAmount = cmd.Amount ?? paid;
+        if (refundAmount > paid || refundAmount <= 0)
             return new(false, "INVALID_REFUND_AMOUNT");
 
         var before = new { trip.FareGross, trip.DriverEarnings };

@@ -399,9 +399,8 @@ public class CompleteJobHandler(
             await WaitingFare.ApplyAsync(db, trip, trip.StartedAt.Value, ct);
 
         var commissionRate  = commission?.CommissionRate ?? 0.25m;
-        var gross           = trip.FareGross + trip.FareWaiting + trip.FareServiceFee - trip.FareDiscount + trip.FareTip;
-        var commissionAmt   = (long)(gross * commissionRate);
-        var driverEarnings  = gross - commissionAmt;
+        var paidByRider     = DriverShare.RiderPays(trip);
+        var (commissionAmt, driverEarnings) = DriverShare.Split(trip, commissionRate);
 
         trip.JobState         = JobState.Completed;
         trip.CompletedAt      = DateTime.UtcNow;
@@ -411,7 +410,7 @@ public class CompleteJobHandler(
         trip.DriverEarnings   = driverEarnings;
 
         if (trip.PaymentMethod == PaymentMethod.Cash)
-            trip.CashCollected = gross;
+            trip.CashCollected = paidByRider;
 
         // Debit rider wallet when payment method is Wallet
         if (trip.PaymentMethod == PaymentMethod.Wallet && trip.RiderId != null)
@@ -420,12 +419,12 @@ public class CompleteJobHandler(
                 .FirstOrDefaultAsync(w => w.UserId == trip.RiderId, ct);
             if (riderWallet != null)
             {
-                riderWallet.Balance -= gross;
+                riderWallet.Balance -= paidByRider;
                 db.WalletTransactions.Add(new Domain.Entities.WalletTransaction
                 {
                     WalletId     = riderWallet.Id,
                     Type         = Domain.Enums.WalletTransactionType.Trip,
-                    Amount       = gross,
+                    Amount       = paidByRider,
                     BalanceAfter = riderWallet.Balance,
                     Title        = $"Trip to {trip.DropoffLabel}",
                     Subtitle     = trip.Code,
@@ -476,18 +475,36 @@ public class CompleteJobHandler(
                 }
                 else
                 {
-                    dp.DriverWallet.PendingCashSettlement += commissionAmt;
-                    trip.CashToRemit = commissionAmt;
+                    // The driver holds the cash and keeps their earnings. A promo comes out of
+                    // the commission they owe; one bigger than the commission is paid to them.
+                    var toRemit = paidByRider - driverEarnings;
+                    trip.CashToRemit  = Math.Max(0, toRemit);
+                    trip.WalletCredit = Math.Max(0, -toRemit);
+                    dp.DriverWallet.PendingCashSettlement += trip.CashToRemit;
+                    if (trip.WalletCredit > 0)
+                    {
+                        dp.DriverWallet.AvailableBalance += trip.WalletCredit;
+                        db.DriverWalletTransactions.Add(new Domain.Entities.DriverWalletTransaction
+                        {
+                            DriverWalletId = dp.DriverWallet.Id,
+                            Type           = "promo_credit",
+                            Amount         = trip.WalletCredit,
+                            BalanceAfter   = dp.DriverWallet.AvailableBalance,
+                            Status         = Domain.Enums.PaymentStatus.Succeeded,
+                            ReferenceId    = trip.Id,
+                            Reason         = $"Promo paid by ZenRide — trip {trip.Code}",
+                        });
+                    }
 
                     var txn = new Domain.Entities.DriverWalletTransaction
                     {
                         DriverWalletId = dp.DriverWallet.Id,
                         Type           = "cash_trip",
-                        Amount         = gross,
+                        Amount         = paidByRider,
                         BalanceAfter   = dp.DriverWallet.AvailableBalance,
                         Status         = Domain.Enums.PaymentStatus.Succeeded,
                         ReferenceId    = trip.Id,
-                        Reason         = $"Cash trip {trip.Code} — commission {commissionAmt} owed",
+                        Reason         = $"Cash trip {trip.Code} — commission {trip.CashToRemit} owed",
                     };
                     db.DriverWalletTransactions.Add(txn);
                     walletTxnId = txn.Id;

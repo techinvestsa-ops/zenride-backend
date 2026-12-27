@@ -46,7 +46,7 @@ public class GetKpisHandler(IApplicationDbContext db) : IRequestHandler<GetKpisQ
             .Where(t => t.Market == req.Market
                      && t.JobState == JobState.Completed
                      && t.CompletedAt >= currentStart)
-            .Select(t => new { t.FareGross, t.CommissionAmount, t.CompletedAt })
+            .Select(t => new { t.FareGross, Net = t.CommissionAmount - t.FareDiscount, t.CompletedAt })
             .ToListAsync(ct);
 
         var completedPrevious = await db.Trips
@@ -54,7 +54,7 @@ public class GetKpisHandler(IApplicationDbContext db) : IRequestHandler<GetKpisQ
                      && t.JobState == JobState.Completed
                      && t.CompletedAt >= previousStart
                      && t.CompletedAt < currentStart)
-            .Select(t => new { t.FareGross, t.CommissionAmount })
+            .Select(t => new { t.FareGross, Net = t.CommissionAmount - t.FareDiscount })
             .ToListAsync(ct);
 
         // GMV
@@ -63,11 +63,11 @@ public class GetKpisHandler(IApplicationDbContext db) : IRequestHandler<GetKpisQ
         var gmvSparkline = BuildDailySparkline(
             completedCurrent.Select(t => (t.CompletedAt!.Value.Date, (decimal)t.FareGross)), range, now);
 
-        // Net revenue (commission)
-        var revCurrent  = completedCurrent.Sum(t => (decimal)t.CommissionAmount);
-        var revPrevious = completedPrevious.Sum(t => (decimal)t.CommissionAmount);
+        // Net revenue: commission, less the promos ZenRide paid for
+        var revCurrent  = completedCurrent.Sum(t => (decimal)t.Net);
+        var revPrevious = completedPrevious.Sum(t => (decimal)t.Net);
         var revSparkline = BuildDailySparkline(
-            completedCurrent.Select(t => (t.CompletedAt!.Value.Date, (decimal)t.CommissionAmount)), range, now);
+            completedCurrent.Select(t => (t.CompletedAt!.Value.Date, (decimal)t.Net)), range, now);
 
         // Completed trips count
         var tripsCurrent  = completedCurrent.Count;

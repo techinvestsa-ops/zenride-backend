@@ -88,14 +88,15 @@ public class ReportJobProcessor(
                 TripCount         = g.Count(),
                 GrossRevenue      = g.Sum(t => (long)t.FareGross),
                 TotalCommission   = g.Sum(t => (long)t.CommissionAmount),
-                DriverEarnings    = g.Sum(t => (long)t.DriverEarnings)
+                DriverEarnings    = g.Sum(t => (long)t.DriverEarnings),
+                Promos            = g.Sum(t => (long)t.FareDiscount)
             })
             .ToListAsync(ct);
 
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine("market,currency,trip_count,gross_revenue,commission,driver_earnings");
+        sb.AppendLine("market,currency,trip_count,gross_revenue,commission,driver_earnings,promo_discounts");
         foreach (var r in rows)
-            sb.AppendLine($"{r.Market},{r.Currency},{r.TripCount},{r.GrossRevenue},{r.TotalCommission},{r.DriverEarnings}");
+            sb.AppendLine($"{r.Market},{r.Currency},{r.TripCount},{r.GrossRevenue},{r.TotalCommission},{r.DriverEarnings},{r.Promos}");
         return sb.ToString();
     }
 
