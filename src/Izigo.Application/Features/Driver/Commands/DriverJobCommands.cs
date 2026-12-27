@@ -185,7 +185,7 @@ public class ArrivedPickupHandler(IApplicationDbContext db, IRealtimeService rea
                         Plate:       activeVehicle?.Plate,
                         PhoneMasked: null),
                     Eta:       null,
-                    StartOtp:  trip.StartOtp,
+                    StartOtp:  null,   // only the rider may show it
                     ChangedAt: DateTime.UtcNow), ct);
 
             await JobNotify.PushRiderAsync(db, push, trip.RiderId,
@@ -222,7 +222,8 @@ public class StartJobHandler(IApplicationDbContext db, IRealtimeService realtime
 
         if (trip.StartOtp != null &&
             !string.Equals(trip.StartOtp, otp, StringComparison.Ordinal))
-            throw new UnauthorizedAccessException(
+            // Not a 401: the app answers that by renewing the login and sending the code again.
+            throw new ArgumentException(
                 "Wrong start code. Ask the rider for the 4-digit Start OTP.");
 
         trip.JobState  = JobState.PickedUp;

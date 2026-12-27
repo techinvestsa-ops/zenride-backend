@@ -126,7 +126,7 @@ internal static class JobDetailMapper
                 trip.PickupLabel, (double)trip.PickupLat, (double)trip.PickupLng),
             Dropoff: new JobLocationDto(
                 trip.DropoffLabel, (double)trip.DropoffLat, (double)trip.DropoffLng),
-            StartOtp: trip.StartOtp,
+            StartOtp: null,   // the driver must get it from the rider
             Customer: rider == null
                 ? new JobCustomerDto("Customer", "••••••••", 5.0, null, 0)
                 : new JobCustomerDto(

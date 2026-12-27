@@ -37,7 +37,7 @@ public class CloseAccountHandler(IApplicationDbContext db, IPasswordHasher hashe
                     o.ExpiresAt > DateTime.UtcNow, ct);
 
                 if (!otpValid)
-                    throw new UnauthorizedAccessException(
+                    throw new ArgumentException(   // a 401 would look like an expired login
                         "Invalid password or OTP. Request a fresh code via /auth/otp/request first.");
 
                 // Consume the OTP

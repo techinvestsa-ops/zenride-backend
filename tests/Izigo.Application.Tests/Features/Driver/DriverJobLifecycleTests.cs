@@ -245,7 +245,7 @@ public class DriverJobLifecycleTests
     }
 
     [Fact]
-    public async Task StartJob_WrongOtp_ThrowsUnauthorized()
+    public async Task StartJob_WrongOtp_IsRefusedWithoutLookingLikeAnExpiredLogin()
     {
         using var db = DbContextFactory.Create();
         var driverId = Guid.NewGuid().ToString();
@@ -259,7 +259,7 @@ public class DriverJobLifecycleTests
         var act = () => handler.Handle(
             new StartJobCommand(driverId, trip.Id, "0000"), CancellationToken.None);
 
-        await act.Should().ThrowAsync<UnauthorizedAccessException>();
+        await act.Should().ThrowAsync<ArgumentException>();
     }
 
     [Fact]

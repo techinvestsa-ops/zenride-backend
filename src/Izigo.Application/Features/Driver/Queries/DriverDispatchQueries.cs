@@ -57,10 +57,13 @@ public class GetDriverHomeHandler(IApplicationDbContext db)
                              t.JobState == JobState.Completed &&
                              t.CompletedAt >= today, ct);
 
-        var wallet = await DriverWallets.FindAsync(db, dp, ct);
-        var earningsToday = wallet is null ? 0 : await db.DriverWalletTransactions
-            .Where(t => t.DriverWalletId == wallet.Id && t.CreatedAt >= today)
-            .SumAsync(t => t.Amount, ct);
+        // The driver's share, as on the earnings screen. Wallet entries hold the
+        // full cash fare, and withdrawals, so they cannot be summed for this.
+        var earningsToday = await db.Trips
+            .Where(t => t.DriverId == req.DriverId &&
+                        t.JobState == JobState.Completed &&
+                        t.CompletedAt >= today)
+            .SumAsync(t => t.DriverEarnings, ct);
 
         // Active job for cold-start resume
         var activeTrip = await db.Trips
@@ -240,7 +243,11 @@ public class GetJobOfferHandler(
             .Where(t => t.JobState == JobState.Broadcasting &&
                         t.Vertical == Vertical.Ride &&
                         t.DriverId == null &&
-                        (t.ScheduledAt == null || t.ScheduledAt <= dueBy))
+                        (t.ScheduledAt == null || t.ScheduledAt <= dueBy) &&
+                        // Not one they already declined or cancelled.
+                        !db.TripStateHistories.Any(h => h.TripId == t.Id &&
+                                                        h.State == JobState.RejectedByDriver &&
+                                                        h.ActorId == dp.UserId))
             .OrderBy(t => t.CreatedAt)
             .Take(30)
             .ToListAsync(ct);
@@ -252,7 +259,8 @@ public class GetJobOfferHandler(
             var dlat = (double)(dp.LastLat.Value - candidate.PickupLat);
             var dlng = (double)(dp.LastLng.Value - candidate.PickupLng);
             var meters = Math.Sqrt(dlat * dlat + dlng * dlng) * 111_320;
-            if (meters <= radiusM && FitsDestination(dp, candidate))
+            if (meters <= radiusM && FitsDestination(dp, candidate) &&
+                (await VehicleFit.UnfitAsync(db, candidate.ServiceClass, [dp.UserId], ct)).Count == 0)
             {
                 match = candidate;
                 break;

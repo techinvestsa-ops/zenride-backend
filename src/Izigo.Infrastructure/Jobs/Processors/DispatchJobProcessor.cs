@@ -49,6 +49,11 @@ public class DispatchJobProcessor(
     private static readonly TimeSpan PackageRecheck      = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan RideRetryWindow     = TimeSpan.FromMinutes(2);
 
+    // With nobody free nearby, keep looking for drivers who come online or
+    // finish a trip. Ends just before the rider app's own 60 s limit.
+    private static readonly TimeSpan RideEmptyWindow = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan RideRecheck     = TimeSpan.FromSeconds(8);
+
     /// <summary>A driver this close to their drop-off can be offered the next trip.</summary>
     private const int FinishingWithinM = 1_500;
     private static readonly SemaphoreSlim Gate = new(1, 1);
@@ -264,7 +269,7 @@ public class DispatchJobProcessor(
 
         foreach (var waiting in retries)
             await RequeueAsync(waiting.Id,
-                waiting.Vertical == Vertical.Package ? PackageRecheck : TimeSpan.FromSeconds(timeoutSec), ct);
+                waiting.Vertical == Vertical.Package ? PackageRecheck : RideRecheck, ct);
     }
 
     private async Task<TripPool> LoadPoolAsync(
@@ -337,6 +342,8 @@ public class DispatchJobProcessor(
                 !triedIds.Contains(dp.UserId))
             .ToListAsync(ct);
 
+        var unfit = await VehicleFit.UnfitAsync(db, trip.ServiceClass, [.. nearby.Select(dp => dp.UserId)], ct);
+
         // Finishing drivers count from where they will drop off, plus what is
         // left of their current trip; only when that trip is nearly over.
         (double Lat, double Lng, int ExtraM, bool Free) Origin(Domain.Entities.DriverProfile dp)
@@ -354,7 +361,7 @@ public class DispatchJobProcessor(
         }
 
         var inReach = nearby
-            .Where(dp => dp.VerticalsAllowed.Contains(trip.Vertical))
+            .Where(dp => dp.VerticalsAllowed.Contains(trip.Vertical) && !unfit.Contains(dp.UserId))
             // Destination filter: only trips that take the driver towards it.
             .Where(dp => dp.DestinationLat is not { } destLat || dp.DestinationLng is not { } destLng ||
                          DriverDestination.Fits(
@@ -635,7 +642,7 @@ public class DispatchJobProcessor(
             var age = DateTime.UtcNow - SearchStartedAt;
             return Trip.Vertical == Vertical.Package
                 ? age < PackageSearchWindow
-                : hadADriver && age < RideRetryWindow;
+                : age < (hadADriver ? RideRetryWindow : RideEmptyWindow);
         }
     }
 
