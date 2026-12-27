@@ -64,6 +64,46 @@ internal static class CoRidePresence
             await RiderWalletPayments.DebitAsync(db, booking.RiderId, booking.Total,
                 $"Co-ride to {listing.ToLabel}", listing.Id, booking.Id, ct);
 
+        await SettleDriverAsync(db, booking, listing, ct);
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Pays the driver for a seat the way a normal trip does: wallet fares are
+    /// credited less commission, cash fares leave the commission owed.
+    /// </summary>
+    private static async Task SettleDriverAsync(
+        IApplicationDbContext db, CoRideBooking booking, CoRideListing listing, CancellationToken ct)
+    {
+        var dp = await db.DriverProfiles
+            .Include(d => d.DriverWallet)
+            .FirstOrDefaultAsync(d => d.UserId == listing.DriverId, ct);
+        if (dp is null) return;
+
+        var market = await db.PlatformConfigs.Select(c => c.Market).FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(market)) market = "ci";
+        var config = await db.CommissionConfigs
+            .Where(c => c.Market == market && c.EffectiveFrom <= DateTime.UtcNow)
+            .OrderByDescending(c => c.EffectiveFrom)
+            .FirstOrDefaultAsync(ct);
+        var commission = (long)(booking.Total * (config?.CommissionRate ?? 0.25m));
+        var wallet = await DriverWallets.ForAsync(db, dp, ct);
+
+        var isCash = booking.PaymentMethod == PaymentMethod.Cash;
+        if (isCash) wallet.PendingCashSettlement += commission;
+        else wallet.AvailableBalance += booking.Total - commission;
+
+        db.DriverWalletTransactions.Add(new DriverWalletTransaction
+        {
+            DriverWalletId = wallet.Id,
+            Type           = isCash ? "cash_trip" : "trip_earning",
+            Amount         = isCash ? booking.Total : booking.Total - commission,
+            BalanceAfter   = wallet.AvailableBalance,
+            Status         = PaymentStatus.Succeeded,
+            ReferenceId    = booking.Id,
+            Reason         = isCash
+                ? $"Cash co-ride to {listing.ToLabel} — commission {commission} owed"
+                : $"Co-ride to {listing.ToLabel}",
+        });
     }
 }

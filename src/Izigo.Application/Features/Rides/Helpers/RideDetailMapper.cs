@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Quotes.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Features.Rides.Dtos;
@@ -51,7 +52,8 @@ public static class RideDetailMapper
             .Where(r => r.IsActive && r.ServiceClass == trip.ServiceClass && r.Market == trip.Market)
             .OrderByDescending(r => r.Version)
             .FirstOrDefaultAsync(ct);
-        var waiting = new RideWaitingDto(fareRule?.WaitGraceMin ?? 10, fareRule?.WaitingPerMin ?? 0);
+        var waiting = new RideWaitingDto(fareRule?.WaitGraceMin ?? 10, fareRule?.WaitingPerMin ?? 0,
+            WaitingFare.StartsAt(trip.ArrivedAt, trip.ScheduledAt));
 
         var actions = new RideActionsDto(
             CanCancel: !isFinal &&

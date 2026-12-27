@@ -97,6 +97,8 @@ public class CreatePackageHandler(
             IsExpress       = req.IsExpress,
             IsFragile       = req.IsFragile,
             Description     = req.Description,
+            Instructions    = req.Instructions,
+            DeliveryCode    = NewCode(),
             RecipientPays   = req.RecipientPays,
             DeclaredValue   = req.DeclaredValue,
             FareTotal       = option.Fare.Total,
@@ -134,7 +136,8 @@ public class CreatePackageHandler(
             Currency        = quote.Currency,
             // Recipient-paid deliveries are settled in cash at dropoff, never from the sender's wallet.
             PaymentMethod   = req.RecipientPays ? PaymentMethod.Cash : payMethod,
-            NoteToDriver    = req.Description ?? req.Instructions,
+            StartOtp        = NewCode(),
+            NoteToDriver    = JoinNotes(req.Description, req.Instructions),
         };
 
         db.Packages.Add(pkg);
@@ -163,6 +166,15 @@ public class CreatePackageHandler(
                 System.Text.Json.JsonSerializer.Serialize(result, _jsonOpts), 200, ct);
 
         return result;
+    }
+
+    private static string NewCode() =>
+        System.Security.Cryptography.RandomNumberGenerator.GetInt32(1000, 10000).ToString();
+
+    private static string? JoinNotes(params string?[] notes)
+    {
+        var text = string.Join(" — ", notes.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!.Trim()));
+        return text.Length == 0 ? null : text;
     }
 }
 
@@ -303,19 +315,28 @@ public class UploadProofHandler(IApplicationDbContext db, IRealtimeService realt
         if (pkg.Status == PackageStatus.Delivered)
             return new ProofOfDeliveryDto(pkg.ProofCode!, pkg.ProofPhotoUrl);
 
-        pkg.ProofCode     = cmd.ProofCode ?? Guid.CreateVersion7().ToString("N")[..6].ToUpper();
+        var tripState = await db.Trips
+            .Where(t => t.QuoteId == pkg.QuoteId && t.DriverId == cmd.CourierId)
+            .Select(t => (JobState?)t.JobState)
+            .FirstOrDefaultAsync(ct);
+        if (tripState is not null and not JobState.ArrivedAtDropoff)
+            throw new InvalidOperationException("CONFLICT: Arrive at the drop-off before confirming the delivery.");
+
+        var code = cmd.ProofCode?.Trim();
+        if (string.IsNullOrEmpty(code)) code = null;
+        if (code == null && string.IsNullOrWhiteSpace(cmd.PhotoUrl))
+            throw new ArgumentException("Enter the recipient's delivery code, or take a photo of the delivered package.");
+        // Packages booked before delivery codes existed have none to compare with.
+        if (code != null && pkg.DeliveryCode != null &&
+            !string.Equals(code, pkg.DeliveryCode, StringComparison.Ordinal))
+            throw new ArgumentException("Wrong delivery code. Ask the recipient for the 4-digit code the sender gave them.");
+
+        pkg.ProofCode     = code ?? Guid.CreateVersion7().ToString("N")[..6].ToUpper();
         pkg.ProofPhotoUrl = cmd.PhotoUrl;
         pkg.Status        = PackageStatus.Delivered;
         pkg.DeliveredAt   = DateTime.UtcNow;
 
-        if (pkg.CourierId != null)
-        {
-            var dp = await db.DriverProfiles
-                .FirstOrDefaultAsync(d => d.UserId == pkg.CourierId, ct);
-            if (dp != null)
-                dp.TotalTripsCompleted++;
-        }
-
+        // The trip is counted for the courier when the job itself completes.
         await db.SaveChangesAsync(ct);
         await PackageTripSync.PublishStatusAsync(realtime, db, pkg, ct);
         return new ProofOfDeliveryDto(pkg.ProofCode!, pkg.ProofPhotoUrl);

@@ -123,7 +123,7 @@ internal static class PackageMapper
         var tripTimes = string.IsNullOrEmpty(pkg.QuoteId)
             ? null
             : await db.Trips.Where(t => t.QuoteId == pkg.QuoteId)
-                .Select(t => new { t.Id, t.ArrivedAt, t.StartedAt })
+                .Select(t => new { t.Id, t.ArrivedAt, t.StartedAt, t.JobState, t.StartOtp })
                 .FirstOrDefaultAsync(ct);
 
         return new PackageDto(
@@ -154,6 +154,9 @@ internal static class PackageMapper
             CancelledAt: pkg.CancelledAt,
             TripId: tripTimes?.Id,
             ArrivedAt: tripTimes?.ArrivedAt,
-            StartedAt: tripTimes?.StartedAt);
+            StartedAt: tripTimes?.StartedAt,
+            Instructions: pkg.Instructions,
+            StartOtp: tripTimes?.JobState == JobState.ArrivedAtPickup ? tripTimes.StartOtp : null,
+            DeliveryCode: isFinal || pkg.Status == PackageStatus.Searching ? null : pkg.DeliveryCode);
     }
 }

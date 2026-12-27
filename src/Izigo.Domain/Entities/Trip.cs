@@ -202,6 +202,8 @@ public class Package : AuditableEntity
     public long? DeclaredValue { get; set; }
 
     public PackageStatus Status { get; set; } = PackageStatus.Searching;
+    /// <summary>Code the sender gives the recipient; the courier must enter it to hand over.</summary>
+    public string? DeliveryCode { get; set; }
     public string? ProofCode { get; set; }
     public string? ProofPhotoUrl { get; set; }
     public string? FailedDeliveryReason { get; set; }

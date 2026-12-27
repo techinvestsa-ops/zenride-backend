@@ -113,7 +113,8 @@ internal static class JobDetailMapper
                     pkg.RecipientName,
                     PhoneMasker.Mask(pkg.RecipientPhone),
                     pkg.ProofCode,
-                    pkg.ProofPhotoUrl);
+                    pkg.ProofPhotoUrl,
+                    pkg.RecipientPays);
         }
 
         return new JobDetailDto(

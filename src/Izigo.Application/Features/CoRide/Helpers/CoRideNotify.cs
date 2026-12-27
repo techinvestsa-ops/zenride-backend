@@ -33,7 +33,7 @@ internal static class CoRideNotify
                 CoRideBookingStatus.DriverArriving => ("Driver is on the way", "Your co-ride is departing soon"),
                 CoRideBookingStatus.InRide          => ("Co-ride started", "You are now on your shared ride"),
                 CoRideBookingStatus.Completed       => ("Co-ride completed", "Thanks for riding with ZenRide"),
-                CoRideBookingStatus.Cancelled       => ("Co-ride cancelled", listing.CancellationReason ?? "This trip was cancelled"),
+                CoRideBookingStatus.Cancelled       => ("Co-ride cancelled", booking.CancellationReason ?? "This trip was cancelled"),
                 _                                   => ("Co-ride update", $"Status: {booking.Status.ToString().ToLower()}"),
             };
 

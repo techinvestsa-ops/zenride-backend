@@ -304,7 +304,10 @@ public class GetManifestHandler(IApplicationDbContext db)
                     CoRideBookingStatus.Completed => "completed",
                     CoRideBookingStatus.Cancelled => "cancelled",
                     _ => "upcoming",
-                });
+                },
+                PaymentMethod: b.PaymentMethod.ToString().ToLower(),
+                AmountDue: b.Total,
+                Currency: b.Currency);
         }).ToList();
     }
 }

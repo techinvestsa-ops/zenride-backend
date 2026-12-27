@@ -233,7 +233,7 @@ public class GoogleMapsService(
         CancellationToken ct = default)
     {
         if (!HasKey())
-            return HaversineRoute(origin, destination);
+            return HaversineRoute(origin, waypoints, destination);
 
         // Routes API v2 uses DRIVE / TWO_WHEELER / WALK / BICYCLE
         var travelMode = mode.ToUpperInvariant() switch
@@ -274,15 +274,15 @@ public class GoogleMapsService(
             {
                 logger.LogWarning("[Maps] Routes API {Status} — falling back to Directions",
                     (int)resp.StatusCode);
-                return await DirectionsRouteAsync(origin, destination, mode, ct)
-                       ?? HaversineRoute(origin, destination);
+                return await DirectionsRouteAsync(origin, waypoints, destination, mode, ct)
+                       ?? HaversineRoute(origin, waypoints, destination);
             }
 
             using var doc    = JsonDocument.Parse(raw);
             var routes       = doc.RootElement.GetProperty("routes");
             if (routes.GetArrayLength() == 0)
-                return await DirectionsRouteAsync(origin, destination, mode, ct)
-                       ?? HaversineRoute(origin, destination);
+                return await DirectionsRouteAsync(origin, waypoints, destination, mode, ct)
+                       ?? HaversineRoute(origin, waypoints, destination);
 
             var route       = routes[0];
             var polyline    = route.GetProperty("polyline").GetProperty("encodedPolyline").GetString() ?? "";
@@ -305,13 +305,13 @@ public class GoogleMapsService(
         catch (Exception ex)
         {
             logger.LogError(ex, "[Maps] GetRoute failed — falling back to Directions");
-            return await DirectionsRouteAsync(origin, destination, mode, ct)
-                   ?? HaversineRoute(origin, destination);
+            return await DirectionsRouteAsync(origin, waypoints, destination, mode, ct)
+                   ?? HaversineRoute(origin, waypoints, destination);
         }
     }
 
     private async Task<GeoRouteResult?> DirectionsRouteAsync(
-        GeoPoint origin, GeoPoint destination, string mode, CancellationToken ct)
+        GeoPoint origin, GeoPoint[]? waypoints, GeoPoint destination, string mode, CancellationToken ct)
     {
         if (!HasKey()) return null;
         var travelMode = mode.ToLowerInvariant() switch
@@ -323,13 +323,24 @@ public class GoogleMapsService(
         var url = $"{MapsBase}/directions/json" +
                   $"?origin={origin.Lat},{origin.Lng}" +
                   $"&destination={destination.Lat},{destination.Lng}" +
+                  (waypoints is { Length: > 0 }
+                      ? "&waypoints=" + string.Join('|', waypoints.Select(w => $"{w.Lat},{w.Lng}"))
+                      : "") +
                   $"&mode={travelMode}&region=ci&alternatives=false&key={ApiKey}";
         try
         {
             var client = http.CreateClient("maps");
             using var doc = await GetJsonAsync(client, url, ct);
             if (doc is null) return null;
-            if (doc.RootElement.GetProperty("status").GetString() != "OK") return null;
+            var status = doc.RootElement.GetProperty("status").GetString();
+            if (status != "OK")
+            {
+                // REQUEST_DENIED means the server's key is wrong: fares are then
+                // estimates, so say it loudly.
+                logger.LogError("[Maps] Directions status={Status} detail={Detail}", status,
+                    doc.RootElement.TryGetProperty("error_message", out var err) ? err.GetString() : null);
+                return null;
+            }
             var routes = doc.RootElement.GetProperty("routes");
             if (routes.GetArrayLength() == 0) return null;
             var route = routes[0];
@@ -338,13 +349,13 @@ public class GoogleMapsService(
             var legs = route.GetProperty("legs");
             var distM = 0;
             var durS = 0;
-            if (legs.GetArrayLength() > 0)
+            // One leg per stop: all of them are driven, so all of them count.
+            foreach (var leg in legs.EnumerateArray())
             {
-                var leg = legs[0];
                 if (leg.TryGetProperty("distance", out var distance))
-                    distM = distance.GetProperty("value").GetInt32();
+                    distM += distance.GetProperty("value").GetInt32();
                 if (leg.TryGetProperty("duration", out var duration))
-                    durS = duration.GetProperty("value").GetInt32();
+                    durS += duration.GetProperty("value").GetInt32();
             }
             return new GeoRouteResult(polyline, distM, durS, null);
         }
@@ -484,16 +495,23 @@ public class GoogleMapsService(
     // ~30 km/h average city speed for ETA estimation when Google is not available
     private const double FallbackSpeedMs = 8.33;
 
-    private static GeoRouteResult HaversineRoute(GeoPoint origin, GeoPoint destination)
+    // Roads are longer than the straight line; the same factor as live ETAs.
+    private const double RoadFactor = 1.3;
+
+    /// <summary>An estimate for when Google gives no route: through every stop, allowing for roads.</summary>
+    private static GeoRouteResult HaversineRoute(GeoPoint origin, GeoPoint[]? waypoints, GeoPoint destination)
     {
-        var distM  = (int)Haversine(origin, destination);
+        GeoPoint[] points = [origin, .. waypoints ?? [], destination];
+        var straight = 0.0;
+        for (var i = 1; i < points.Length; i++) straight += Haversine(points[i - 1], points[i]);
+        var distM  = (int)(straight * RoadFactor);
         var durS   = (int)(distM / FallbackSpeedMs);
         return new GeoRouteResult(string.Empty, distM, durS, null);
     }
 
     private static GeoEtaResult HaversineEta(GeoPoint origin, GeoPoint dest)
     {
-        var distM = (int)Haversine(origin, dest);
+        var distM = (int)(Haversine(origin, dest) * RoadFactor);
         var durS  = (int)(distM / FallbackSpeedMs);
         return new GeoEtaResult(dest.Lat, dest.Lng, durS, distM, "OK");
     }

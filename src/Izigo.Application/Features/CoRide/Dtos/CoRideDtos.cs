@@ -128,5 +128,8 @@ public record PassengerManifestDto(
     string[] SeatLabels,
     string PaymentStatus,
     bool IsBoarded,
-    string Status
+    string Status,
+    string PaymentMethod,
+    long AmountDue,        // what this passenger pays for all their seats
+    string Currency
 );

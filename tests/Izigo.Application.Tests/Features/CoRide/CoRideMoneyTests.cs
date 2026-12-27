@@ -1,0 +1,141 @@
+using FluentAssertions;
+using Izigo.Application.Features.CoRide.Commands;
+using Izigo.Application.Tests.Helpers;
+using Izigo.Domain.Entities;
+using Izigo.Domain.Enums;
+using Xunit;
+
+namespace Izigo.Application.Tests.Features.CoRide;
+
+public class CoRideMoneyTests
+{
+    private static async Task<(CoRideListing Listing, CoRideBooking Booking, string DriverId)> SeedAsync(
+        global::Izigo.Infrastructure.Persistence.ApplicationDbContext db, CoRideBookingStatus status,
+        PaymentMethod payment, string listingStatus = "departed", DateTime? departure = null)
+    {
+        var driver = new User { Phone = "+224600000090", Role = UserRole.Driver, Status = UserStatus.Active };
+        db.Users.Add(driver);
+        db.DriverProfiles.Add(new DriverProfile
+        {
+            UserId = driver.Id, KycStatus = KycStatus.Approved, OnboardingComplete = true,
+            LastLat = 9.5m, LastLng = -13.7m, LastLocationAt = DateTime.UtcNow,
+        });
+        db.Wallets.Add(new global::Izigo.Domain.Entities.Wallet { UserId = "rider-1", Balance = 50_000 });
+        var listing = new CoRideListing
+        {
+            DriverId = driver.Id, ToLabel = "Dixinn", SeatsTotal = 3, SeatsTaken = 1,
+            PricePerSeat = 10_000, ServiceFee = 1_000, Status = listingStatus,
+            DepartureAt = departure ?? DateTime.UtcNow.AddMinutes(5),
+        };
+        var booking = new CoRideBooking
+        {
+            ListingId = listing.Id, RiderId = "rider-1", Seats = 1, PricePerSeat = 10_000,
+            ServiceFee = 1_000, Total = 11_000, Status = status, PaymentMethod = payment, BoardingCode = "123",
+        };
+        db.CoRideListings.Add(listing);
+        db.CoRideBookings.Add(booking);
+        await db.SaveChangesAsync();
+        return (listing, booking, driver.Id);
+    }
+
+    [Fact]
+    public async Task WalletSeat_ChargesRiderAndPaysDriverLessCommission()
+    {
+        using var db = DbContextFactory.Create();
+        var (_, booking, driverId) = await SeedAsync(db, CoRideBookingStatus.InRide, PaymentMethod.Wallet);
+
+        await new AlightPassengerHandler(db, FakeServices.Realtime(), FakeServices.Push())
+            .Handle(new AlightPassengerCommand(driverId, booking.Id), CancellationToken.None);
+
+        db.Wallets.Single().Balance.Should().Be(39_000);
+        db.DriverWallets.Single().AvailableBalance.Should().Be(8_250);
+        db.DriverWallets.Single().PendingCashSettlement.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CashSeat_LeavesCommissionOwed_AndIsSettledOnce()
+    {
+        using var db = DbContextFactory.Create();
+        var (listing, booking, driverId) = await SeedAsync(db, CoRideBookingStatus.InRide, PaymentMethod.Cash);
+        var alight = new AlightPassengerHandler(db, FakeServices.Realtime(), FakeServices.Push());
+
+        await alight.Handle(new AlightPassengerCommand(driverId, booking.Id), CancellationToken.None);
+        await alight.Handle(new AlightPassengerCommand(driverId, booking.Id), CancellationToken.None);
+        await new CompleteCoRideListingHandler(db, FakeServices.Realtime(), FakeServices.Push())
+            .Handle(new CompleteCoRideListingCommand(driverId, listing.Id), CancellationToken.None);
+
+        db.Wallets.Single().Balance.Should().Be(50_000);
+        db.DriverWallets.Single().AvailableBalance.Should().Be(0);
+        db.DriverWallets.Single().PendingCashSettlement.Should().Be(2_750);
+        db.DriverWalletTransactions.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task Rider_CannotCancelOnceOnBoard()
+    {
+        using var db = DbContextFactory.Create();
+        var (_, booking, _) = await SeedAsync(db, CoRideBookingStatus.InRide, PaymentMethod.Cash);
+
+        var act = () => new CancelBookingHandler(db, FakeServices.Realtime(), FakeServices.Push())
+            .Handle(new CancelBookingCommand("rider-1", booking.Id, null), CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*already on this ride*");
+    }
+
+    [Fact]
+    public async Task Driver_CannotCancelAStartedCoRide()
+    {
+        using var db = DbContextFactory.Create();
+        var (listing, booking, driverId) = await SeedAsync(db, CoRideBookingStatus.InRide, PaymentMethod.Cash);
+
+        var act = () => new DeleteListingHandler(db, FakeServices.Realtime(), FakeServices.Push())
+            .Handle(new DeleteListingCommand(driverId, listing.Id, null), CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*already started*");
+        booking.Status.Should().Be(CoRideBookingStatus.InRide);
+    }
+
+    [Fact]
+    public async Task Complete_ReleasesPassengersWhoNeverBoarded_WithoutCharging()
+    {
+        using var db = DbContextFactory.Create();
+        var (listing, booking, driverId) = await SeedAsync(db, CoRideBookingStatus.DriverArriving, PaymentMethod.Wallet);
+
+        await new CompleteCoRideListingHandler(db, FakeServices.Realtime(), FakeServices.Push())
+            .Handle(new CompleteCoRideListingCommand(driverId, listing.Id), CancellationToken.None);
+
+        booking.Status.Should().Be(CoRideBookingStatus.Cancelled);
+        db.Wallets.Single().Balance.Should().Be(50_000);
+    }
+
+    [Fact]
+    public async Task Start_LongBeforeDeparture_IsRefusedWhenSeatsAreBooked()
+    {
+        using var db = DbContextFactory.Create();
+        var (listing, booking, driverId) = await SeedAsync(db, CoRideBookingStatus.Upcoming, PaymentMethod.Cash,
+            "open", DateTime.UtcNow.AddHours(2));
+        var start = new StartCoRideDepartureHandler(db, FakeServices.Realtime(), FakeServices.Push());
+
+        var act = () => start.Handle(new StartCoRideDepartureCommand(driverId, listing.Id), CancellationToken.None);
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*30 minutes before*");
+
+        listing.DepartureAt = DateTime.UtcNow.AddMinutes(20);
+        await act();
+        booking.Status.Should().Be(CoRideBookingStatus.DriverArriving);
+    }
+
+    [Fact]
+    public async Task DriverCancelsListing_TellsTheBookedRider()
+    {
+        using var db = DbContextFactory.Create();
+        var (listing, booking, driverId) = await SeedAsync(db, CoRideBookingStatus.Upcoming, PaymentMethod.Cash, "open");
+        var realtime = new Moq.Mock<Izigo.Application.Common.Interfaces.IRealtimeService>();
+
+        await new DeleteListingHandler(db, realtime.Object, FakeServices.Push())
+            .Handle(new DeleteListingCommand(driverId, listing.Id, null), CancellationToken.None);
+
+        booking.Status.Should().Be(CoRideBookingStatus.Cancelled);
+        realtime.Verify(r => r.PublishToUserAsync("rider-1", "coride.booking_updated",
+            Moq.It.IsAny<object>(), Moq.It.IsAny<CancellationToken>()), Moq.Times.Once);
+    }
+}

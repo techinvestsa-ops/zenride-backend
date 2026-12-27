@@ -188,9 +188,18 @@ public class ArrivedPickupHandler(IApplicationDbContext db, IRealtimeService rea
                     StartOtp:  null,   // only the rider may show it
                     ChangedAt: DateTime.UtcNow), ct);
 
+            // Wakes the sender's delivery screen, which then loads the pickup code.
+            var package = trip.Vertical == Vertical.Package
+                ? await PackageTripSync.FindByTripAsync(db, trip, ct)
+                : null;
+            if (package != null)
+                await PackageTripSync.PublishStatusAsync(realtime, db, package, ct);
+
             await JobNotify.PushRiderAsync(db, push, trip.RiderId,
-                title: "Driver has arrived",
-                body:  "Your driver is waiting — show your 4-digit code",
+                title: package != null ? "Your courier has arrived" : "Driver has arrived",
+                body:  package != null
+                    ? "Give the courier your 4-digit pickup code with the package"
+                    : "Your driver is waiting — show your 4-digit code",
                 tripId: trip.Id, ct);
         }
 
@@ -373,6 +382,11 @@ public class CompleteJobHandler(
         if (trip.JobState != JobState.ArrivedAtDropoff)
             throw new InvalidOperationException(
                 $"CONFLICT: Cannot complete — job is in state '{trip.JobState}'.");
+
+        if (trip.Vertical == Vertical.Package &&
+            await PackageTripSync.FindByTripAsync(db, trip, ct) is { Status: not PackageStatus.Delivered })
+            throw new InvalidOperationException(
+                "CONFLICT: Confirm the delivery with the recipient's code or a photo first.");
 
         var commission = await db.CommissionConfigs
             .Where(c => c.Market == trip.Market && c.EffectiveFrom <= DateTime.UtcNow)
@@ -666,7 +680,7 @@ public class StartWaitingHandler(IApplicationDbContext db)
             throw new InvalidOperationException(
                 "CONFLICT: Waiting timer only applies when at pickup.");
 
-        var arrivedAt = trip.ArrivedAt ?? DateTime.UtcNow;
+        var arrivedAt = WaitingFare.StartsAt(trip.ArrivedAt, trip.ScheduledAt) ?? DateTime.UtcNow;
         var waitingSeconds = (int)Math.Max(0, (DateTime.UtcNow - arrivedAt).TotalSeconds);
         var accruedFee = await WaitingFare.ApplyAsync(db, trip, DateTime.UtcNow, ct);
 

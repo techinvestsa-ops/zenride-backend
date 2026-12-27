@@ -225,6 +225,10 @@ public class CancelBookingHandler(IApplicationDbContext db, IRealtimeService rea
             booking.Status == CoRideBookingStatus.Cancelled)
             throw new InvalidOperationException("CONFLICT: Booking is already finalised.");
 
+        if (booking.Status == CoRideBookingStatus.InRide)
+            throw new InvalidOperationException(
+                "CONFLICT: You are already on this ride. Ask the driver to drop you off to end it.");
+
         booking.Status = CoRideBookingStatus.Cancelled;
         booking.CancellationReason = cmd.Reason;
 
@@ -259,6 +263,22 @@ public class RateCoRideHandler(IApplicationDbContext db)
 
         if (booking.RatingByRider.HasValue)
             throw new InvalidOperationException("CONFLICT: Already rated.");
+
+        if (cmd.Request.Stars is < 1 or > 5)
+            throw new ArgumentException("VALIDATION_ERROR: Rating must be between 1 and 5.");
+
+        var driverId = await db.CoRideListings
+            .Where(l => l.Id == booking.ListingId)
+            .Select(l => l.DriverId)
+            .FirstOrDefaultAsync(ct);
+        var dp = await db.DriverProfiles
+            .Include(d => d.User)
+            .FirstOrDefaultAsync(d => d.UserId == driverId, ct);
+        if (dp?.User is { } driver)
+        {
+            var total = dp.TotalTripsCompleted;
+            driver.Rating = ((driver.Rating * total) + cmd.Request.Stars) / (total + 1);
+        }
 
         booking.RatingByRider = cmd.Request.Stars;
         await db.SaveChangesAsync(ct);
@@ -403,6 +423,10 @@ public class DeleteListingHandler(IApplicationDbContext db, IRealtimeService rea
         if (listing.Status == "cancelled")
             throw new InvalidOperationException("CONFLICT: Listing is already cancelled.");
 
+        if (listing.Status is "departed" or "completed")
+            throw new InvalidOperationException(
+                "CONFLICT: This co-ride has already started. Complete it instead.");
+
         listing.Status = "cancelled";
         listing.CancellationReason = cmd.Reason;
 
@@ -414,8 +438,8 @@ public class DeleteListingHandler(IApplicationDbContext db, IRealtimeService rea
         }
 
         await db.SaveChangesAsync(ct);
-        await CoRideNotify.NotifyListingBookingsAsync(
-            realtime, push, db, listing, onlyStatus: CoRideBookingStatus.Cancelled, ct);
+        foreach (var b in listing.Bookings)
+            await CoRideNotify.PublishBookingUpdatedAsync(realtime, push, db, b, listing, ct);
     }
 }
 
@@ -490,6 +514,8 @@ public class StartCoRideDepartureHandler(
     IApplicationDbContext db, IRealtimeService realtime, IPushService push)
     : IRequestHandler<StartCoRideDepartureCommand>
 {
+    private static readonly TimeSpan StartWindow = TimeSpan.FromMinutes(30);
+
     public async Task Handle(StartCoRideDepartureCommand cmd, CancellationToken ct)
     {
         var listing = await db.CoRideListings
@@ -499,6 +525,13 @@ public class StartCoRideDepartureHandler(
 
         if (listing.Status is "cancelled" or "completed")
             throw new InvalidOperationException("CONFLICT: Listing is not active.");
+
+        // Riders planned around the published time, so the car can't leave long before it.
+        var opensAt = listing.DepartureAt - StartWindow;
+        if (listing.Status != "departed" && DateTime.UtcNow < opensAt &&
+            listing.Bookings.Any(b => b.Status == CoRideBookingStatus.Upcoming))
+            throw new InvalidOperationException(
+                $"CONFLICT: Passengers booked for a later departure. You can start {StartWindow.TotalMinutes:0} minutes before it.");
 
         foreach (var booking in listing.Bookings.Where(b =>
                      b.Status is CoRideBookingStatus.Upcoming or CoRideBookingStatus.DriverArriving))
@@ -533,10 +566,21 @@ public class CompleteCoRideListingHandler(
         foreach (var booking in listing.Bookings.Where(b => b.Status == CoRideBookingStatus.InRide))
             await CoRidePresence.AlightAsync(db, booking, listing, fix, ct);
 
+        // Anyone who never boarded is released, not left waiting for a car that has gone.
+        var missed = listing.Bookings
+            .Where(b => b.Status is CoRideBookingStatus.Upcoming or CoRideBookingStatus.DriverArriving)
+            .ToList();
+        foreach (var booking in missed)
+        {
+            booking.Status = CoRideBookingStatus.Cancelled;
+            booking.CancellationReason = "The trip finished before you boarded. You were not charged.";
+        }
+
         listing.Status = "completed";
         await db.SaveChangesAsync(ct);
 
-        foreach (var booking in listing.Bookings.Where(b => b.Status == CoRideBookingStatus.Completed))
+        foreach (var booking in listing.Bookings
+                     .Where(b => b.Status == CoRideBookingStatus.Completed).Concat(missed))
             await CoRideNotify.PublishBookingUpdatedAsync(realtime, push, db, booking, listing, ct);
     }
 }

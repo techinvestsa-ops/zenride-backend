@@ -21,9 +21,16 @@ public static class WaitingFare
         return (elapsed, billable, billable * perMin);
     }
 
+    /// <summary>
+    /// When waiting starts to count. A driver who is early for a scheduled
+    /// ride waits free until the booked time.
+    /// </summary>
+    public static DateTime? StartsAt(DateTime? arrivedAt, DateTime? scheduledAt) =>
+        arrivedAt is { } arrived && scheduledAt is { } booked && booked > arrived ? booked : arrivedAt;
+
     public static async Task<long> ApplyAsync(IApplicationDbContext db, Trip trip, DateTime asOf, CancellationToken ct)
     {
-        if (trip.ArrivedAt is null)
+        if (StartsAt(trip.ArrivedAt, trip.ScheduledAt) is not { } from)
             return 0;
 
         var rule = await db.FareRules
@@ -33,7 +40,7 @@ public static class WaitingFare
 
         var grace = rule?.WaitGraceMin ?? 10;
         var perMin = rule?.WaitingPerMin ?? 0;
-        var (_, _, fee) = Accrue(trip.ArrivedAt.Value, asOf, grace, perMin);
+        var (_, _, fee) = Accrue(from, asOf, grace, perMin);
         trip.FareWaiting = fee;
         return fee;
     }

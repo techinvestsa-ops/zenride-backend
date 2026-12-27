@@ -25,7 +25,10 @@ public record PackageDto(
     DateTime? CancelledAt,
     string? TripId = null,   // join trip-{trip_id} for live courier location
     DateTime? ArrivedAt = null,
-    DateTime? StartedAt = null
+    DateTime? StartedAt = null,
+    string? Instructions = null,
+    string? StartOtp = null,       // shown to the sender while the courier waits at pickup
+    string? DeliveryCode = null    // the sender passes it on to the recipient
 );
 
 public record PackageLocationDto(string Label, double Lat, double Lng);

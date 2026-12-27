@@ -91,7 +91,8 @@ public record JobDeliveryDto(
     string RecipientName,
     string RecipientPhoneMasked,
     string? ProofCode,
-    string? ProofPhotoUrl
+    string? ProofPhotoUrl,
+    bool RecipientPays = false   // else the sender pays, at pickup
 );
 
 public record JobCustomerDto(

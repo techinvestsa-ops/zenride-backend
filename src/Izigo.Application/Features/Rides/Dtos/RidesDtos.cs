@@ -27,7 +27,8 @@ public record RideDetailDto(
 /// <summary>A stop on the way, in visit order; Reached once the driver got there.</summary>
 public record RideStopDto(string Label, double Lat, double Lng, bool Reached);
 
-public record RideWaitingDto(int GraceMin, long PerMin);
+/// <summary>StartsAt: when the free wait begins, later than arrival if the driver is early for a scheduled ride.</summary>
+public record RideWaitingDto(int GraceMin, long PerMin, DateTime? StartsAt = null);
 
 public record RideLocationDto(string Label, double Lat, double Lng);
 

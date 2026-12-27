@@ -31,4 +31,13 @@ public class WaitingFareTests
         billable.Should().Be(0);
         fee.Should().Be(0);
     }
+
+    [Fact]
+    public void StartsAt_EarlyForAScheduledRide_CountsFromTheBookedTime()
+    {
+        WaitingFare.StartsAt(Arrived, Arrived.AddMinutes(10)).Should().Be(Arrived.AddMinutes(10));
+        WaitingFare.StartsAt(Arrived, Arrived.AddMinutes(-3)).Should().Be(Arrived);
+        WaitingFare.StartsAt(Arrived, null).Should().Be(Arrived);
+        WaitingFare.StartsAt(null, Arrived).Should().BeNull();
+    }
 }
