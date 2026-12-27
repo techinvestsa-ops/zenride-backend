@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Sharing.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Features.Driver.Dtos;
@@ -159,6 +160,10 @@ internal static class JobDetailMapper
             StartOtp: null,   // the driver must get it from the rider
             Customer: rider == null
                 ? new JobCustomerDto("Customer", "••••••••", 5.0, null, 0)
+                : trip.ForSomeoneElseName is { } passenger
+                // Booked for someone else: the driver looks for the person who will be there.
+                ? new JobCustomerDto(ShareLinks.FirstName(passenger),
+                    PhoneMasker.Mask(trip.ForSomeoneElsePhone ?? rider.Phone), (double)rider.Rating, null, 0)
                 : new JobCustomerDto(
                     rider.FirstName,
                     PhoneMasker.Mask(rider.Phone),

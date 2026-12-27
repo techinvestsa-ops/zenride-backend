@@ -73,11 +73,15 @@ try
         .ToArray();
 
     builder.Services.AddCors(opts =>
+    {
         opts.AddDefaultPolicy(p => p
             .WithOrigins(corsOrigins)
             .AllowAnyHeader()
             .AllowAnyMethod()
-            .AllowCredentials()));
+            .AllowCredentials());
+        opts.AddPolicy(Izigo.Api.Controllers.V1.SafetyController.PublicCors, p => p
+            .AllowAnyOrigin().AllowAnyHeader().WithMethods("GET", "POST"));
+    });
 
     // ── App ─────────────────────────────────────────────────────────────────
     var app = builder.Build();
@@ -161,10 +165,13 @@ try
         app.Services.GetRequiredService<Hangfire.IRecurringJobManager>()
             .AddOrUpdate<Izigo.Infrastructure.Jobs.Processors.LocationPointCleanupJob>(
                 "driver-location-cleanup", j => j.RunAsync(CancellationToken.None), Hangfire.Cron.Daily(3));
+        app.Services.GetRequiredService<Hangfire.IRecurringJobManager>()
+            .AddOrUpdate<Izigo.Infrastructure.Jobs.Processors.TripWatchJob>(
+                "trip-watch", j => j.RunAsync(CancellationToken.None), Hangfire.Cron.Minutely());
     }
     catch (Exception ex)
     {
-        Log.Warning(ex, "Could not register the driver location cleanup job");
+        Log.Warning(ex, "Could not register the recurring jobs");
     }
 
     // The OTP code in API responses lets anyone sign in as any phone number.

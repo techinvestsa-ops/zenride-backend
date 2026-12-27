@@ -129,6 +129,8 @@ public class CoRideListing : AuditableEntity
     public decimal ToLng { get; set; }
     public string ToLabel { get; set; } = string.Empty;
     public DateTime DepartureAt { get; set; }
+    /// <summary>When the driver really set off, which can be before or after the published time.</summary>
+    public DateTime? StartedAt { get; set; }
     public int SeatsTotal { get; set; }
     public int SeatsTaken { get; set; }
     /// <summary>Full fare to the driver's destination, before it is split across seats.</summary>

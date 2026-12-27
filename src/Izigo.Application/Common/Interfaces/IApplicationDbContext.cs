@@ -31,6 +31,8 @@ public interface IApplicationDbContext
     DbSet<CoRideListing> CoRideListings { get; }
     DbSet<CoRideBooking> CoRideBookings { get; }
     DbSet<Package> Packages { get; }
+    DbSet<TripShare> TripShares { get; }
+    DbSet<TripSafetyCheck> TripSafetyChecks { get; }
 
     // Finance
     DbSet<Wallet> Wallets { get; }

@@ -1,5 +1,4 @@
 using Izigo.Application.Common.Interfaces;
-using Izigo.Application.Common.Settings;
 using Izigo.Application.Features.Safety.Dtos;
 using Izigo.Application.Features.Safety.Helpers;
 using Izigo.Domain.Entities;
@@ -7,7 +6,6 @@ using Izigo.Domain.Enums;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace Izigo.Application.Features.Safety.Commands;
 
@@ -128,38 +126,6 @@ public class ResolveSosHandler(IApplicationDbContext db)
         return new SosDto(incident.Id, incident.Status.ToString().ToLower(),
             incident.Source, (double)incident.Lat, (double)incident.Lng,
             incident.TripId, await SosNumber.ForAsync(db, incident.Market, ct), incident.CreatedAt);
-    }
-}
-
-// ── POST /trips/{id}/share — generate share token ────────────────────────────
-
-public record ShareTripCommand(string RiderId, string TripId) : IRequest<ShareTokenDto>;
-
-public class ShareTripHandler(IApplicationDbContext db, IOptions<AppSettings> appOptions)
-    : IRequestHandler<ShareTripCommand, ShareTokenDto>
-{
-    public async Task<ShareTokenDto> Handle(ShareTripCommand cmd, CancellationToken ct)
-    {
-        var cfg      = appOptions.Value;
-        var shareUrl = cfg.ShareBaseUrl.TrimEnd('/');
-
-        var trip = await db.Trips
-            .FirstOrDefaultAsync(t => t.Id == cmd.TripId && t.RiderId == cmd.RiderId, ct)
-            ?? throw new KeyNotFoundException("Trip not found.");
-
-        if (trip.ShareToken != null && trip.ShareTokenExpiresAt > DateTime.UtcNow)
-            return new ShareTokenDto(
-                $"{shareUrl}/{trip.ShareToken}",
-                trip.ShareTokenExpiresAt!.Value);
-
-        var token     = Guid.CreateVersion7().ToString("N")[..16];
-        var expiresAt = DateTime.UtcNow.AddHours(cfg.ShareTokenExpiryHours);
-
-        trip.ShareToken          = token;
-        trip.ShareTokenExpiresAt = expiresAt;
-        await db.SaveChangesAsync(ct);
-
-        return new ShareTokenDto($"{shareUrl}/{token}", expiresAt);
     }
 }
 

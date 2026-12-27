@@ -2,6 +2,8 @@ using System.Data;
 using System.Data.Common;
 using FluentAssertions;
 using Izigo.Application.Features.Promotions.Helpers;
+using Izigo.Application.Features.Sharing;
+using Izigo.Application.Features.Sharing.Helpers;
 using Izigo.Domain.Entities;
 using Izigo.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -32,6 +34,30 @@ public class SqlTranslationTests
 
         sql.Seen.Should().HaveCountGreaterThan(8);
         sql.Seen.Should().Contain(s => s.Contains("GROUP BY"));
+    }
+
+    [Fact]
+    public async Task Trip_sharing_queries_can_run_on_sql_server()
+    {
+        var sql = new Recorder();
+        await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseSqlServer("Server=none;Database=none").AddInterceptors(sql, new Offline()).Options);
+        var failures = new Moq.Mock<Microsoft.Extensions.Logging.ILogger<TripWatch>>(Moq.MockBehavior.Strict);
+        var sms = new Moq.Mock<Izigo.Application.Common.Interfaces.ISmsService>().Object;
+
+        // Strict logger: a step that fails would log, and fail this test.
+        await new TripWatch(db, sms, Helpers.FakeServices.Push(), Helpers.FakeServices.Realtime(), Helpers.FakeServices.AppSettings(),
+            Helpers.FakeServices.Options<Izigo.Application.Common.Settings.SafetySettings>(), failures.Object).RunAsync(DateTime.UtcNow, default);
+        await SafetyPrefs.ForAsync(db, ["a", "b"], default);
+        foreach (var type in new[] { ShareSubject.TripType, ShareSubject.CoRideType, ShareSubject.PackageType })
+            (await ShareSubject.LoadAsync(db, type, "x", default)).Should().BeNull();
+        await new Izigo.Application.Features.Rides.Queries.GetActiveRideHandler(db, Helpers.FakeServices.AppSettings(), Helpers.FakeServices.QuoteSettings())
+            .Handle(new("usr"), default);
+        await new Izigo.Application.Features.Rides.Queries.GetRidesForOthersHandler(db, Helpers.FakeServices.AppSettings(), Helpers.FakeServices.QuoteSettings())
+            .Handle(new("usr"), default);
+        await new Izigo.Application.Features.Sharing.Queries.GetOpenTripCheckHandler(db).Handle(new("usr"), default);
+
+        sql.Seen.Should().HaveCountGreaterThan(9);
     }
 
     private sealed class Offline : DbConnectionInterceptor

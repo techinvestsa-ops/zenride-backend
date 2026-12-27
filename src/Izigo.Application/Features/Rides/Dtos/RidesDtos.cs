@@ -21,7 +21,8 @@ public record RideDetailDto(
     RideActionsDto Actions,
     string? ShareUrl,
     RideWaitingDto? Waiting = null,
-    RideStopDto[]? Stops = null
+    RideStopDto[]? Stops = null,
+    ForSomeoneElseDto? ForSomeoneElse = null
 );
 
 /// <summary>A stop on the way, in visit order; Reached once the driver got there.</summary>

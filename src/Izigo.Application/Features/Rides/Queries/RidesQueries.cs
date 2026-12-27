@@ -21,15 +21,41 @@ public class GetActiveRideHandler(IApplicationDbContext db, IOptions<AppSettings
         // A ride booked for later is listed under /rides/scheduled until its
         // dispatch starts; it is not a live search yet.
         var dueBy = ScheduledRides.DueCutoff(DateTime.UtcNow);
+        // Their own ride first; one booked for someone else runs beside it.
         var trip = await db.Trips
-            .FirstOrDefaultAsync(t =>
+            .Where(t =>
                 t.RiderId == req.UserId &&
                 t.Vertical == Vertical.Ride &&
                 !RideProjector.TerminalStates.Contains(t.JobState) &&
-                (t.ScheduledAt == null || t.ScheduledAt <= dueBy), ct);
+                (t.ScheduledAt == null || t.ScheduledAt <= dueBy))
+            .OrderBy(t => t.ForSomeoneElseName == null ? 0 : 1).ThenByDescending(t => t.CreatedAt)
+            .FirstOrDefaultAsync(ct);
 
         return trip == null ? null : await RideDetailMapper.BuildAsync(trip, db, ct,
             appOptions.Value.ShareBaseUrl, quoteOptions.Value.DefaultCancellationFee);
+    }
+}
+
+// ── GET /rides/for-others — live rides booked for someone else ────────────────
+
+public record GetRidesForOthersQuery(string UserId) : IRequest<List<RideDetailDto>>;
+
+public class GetRidesForOthersHandler(IApplicationDbContext db, IOptions<AppSettings> appOptions, IOptions<QuoteSettings> quoteOptions)
+    : IRequestHandler<GetRidesForOthersQuery, List<RideDetailDto>>
+{
+    public async Task<List<RideDetailDto>> Handle(GetRidesForOthersQuery req, CancellationToken ct)
+    {
+        var dueBy = ScheduledRides.DueCutoff(DateTime.UtcNow);
+        var trips = await db.Trips
+            .Where(t => t.RiderId == req.UserId && t.Vertical == Vertical.Ride && t.ForSomeoneElseName != null &&
+                        !RideProjector.TerminalStates.Contains(t.JobState) &&
+                        (t.ScheduledAt == null || t.ScheduledAt <= dueBy))
+            .OrderByDescending(t => t.CreatedAt).ToListAsync(ct);
+        var rides = new List<RideDetailDto>();
+        foreach (var trip in trips)
+            rides.Add(await RideDetailMapper.BuildAsync(trip, db, ct,
+                appOptions.Value.ShareBaseUrl, quoteOptions.Value.DefaultCancellationFee));
+        return rides;
     }
 }
 

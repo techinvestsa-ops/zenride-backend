@@ -22,6 +22,11 @@ public class RidesController : BaseController
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey)
         => Ok(await Mediator.Send(new CreateRideCommand(CurrentUserId, body, idempotencyKey)));
 
+    /// <summary>Live rides booked for someone else, to follow beside your own.</summary>
+    [HttpGet("for-others")]
+    public async Task<IActionResult> GetForOthers()
+        => Ok(await Mediator.Send(new GetRidesForOthersQuery(CurrentUserId)));
+
     /// <summary>Returns the rider's currently active (in-progress) ride.</summary>
     [HttpGet("active")]
     public async Task<IActionResult> GetActiveRide()

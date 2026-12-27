@@ -2,6 +2,7 @@ using Izigo.Application.Features.Quotes.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Features.Rides.Dtos;
+using Izigo.Application.Features.Sharing.Helpers;
 using Izigo.Domain.Entities;
 using Izigo.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -13,7 +14,7 @@ public static class RideDetailMapper
 {
     public static async Task<RideDetailDto> BuildAsync(
         Trip trip, IApplicationDbContext db, CancellationToken ct,
-        string shareBaseUrl = "https://izigo.app/t/",
+        string shareBaseUrl = "https://zenride.app/t/#",
         long cancellationFee = 2_000)
     {
         RideDriverDto? driverDto = null;
@@ -55,6 +56,10 @@ public static class RideDetailMapper
         var waiting = new RideWaitingDto(fareRule?.WaitGraceMin ?? 10, fareRule?.WaitingPerMin ?? 0,
             WaitingFare.StartsAt(trip.ArrivedAt, trip.ScheduledAt));
 
+        var shareToken = await db.TripShares
+            .Where(s => s.SubjectId == trip.Id && s.Kind == "link" && s.RevokedAt == null)
+            .Select(s => s.Token).FirstOrDefaultAsync(ct);
+
         var actions = new RideActionsDto(
             CanCancel: !isFinal &&
                        trip.JobState != JobState.PickedUp &&
@@ -91,11 +96,11 @@ public static class RideDetailMapper
                 trip.CreatedAt, trip.AssignedAt, trip.ArrivedAt,
                 trip.StartedAt, trip.CompletedAt),
             Actions: actions,
-            ShareUrl: trip.ShareToken != null
-                ? $"{shareBaseUrl.TrimEnd('/')}/{trip.ShareToken}"
-                : null,
+            ShareUrl: shareToken is null ? null : ShareLinks.Url(shareBaseUrl, shareToken),
             Waiting: waiting,
             Stops: TripStops.Read(trip.StopsJson)
-                .Select(st => new RideStopDto(st.Label, st.Lat, st.Lng, st.ArrivedAt is not null)).ToArray());
+                .Select(st => new RideStopDto(st.Label, st.Lat, st.Lng, st.ArrivedAt is not null)).ToArray(),
+            ForSomeoneElse: trip.ForSomeoneElseName is null ? null
+                : new ForSomeoneElseDto(trip.ForSomeoneElseName, trip.ForSomeoneElsePhone ?? ""));
     }
 }

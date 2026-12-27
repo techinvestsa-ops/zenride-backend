@@ -15,7 +15,7 @@ namespace Izigo.Infrastructure.Services;
 /// in dev without credentials). Autocomplete and geocode return empty/null, which the
 /// handlers already tolerate.
 /// </summary>
-public class GoogleMapsService(
+public partial class GoogleMapsService(
     IHttpClientFactory http,
     IConfiguration config,
     ILogger<GoogleMapsService> logger) : IGeoService
@@ -159,14 +159,7 @@ public class GoogleMapsService(
             if (doc is null) return null;
 
             var status = doc.RootElement.GetProperty("status").GetString();
-            if (status == "ZERO_RESULTS")
-            {
-                url = $"{MapsBase}/geocode/json?latlng={lat},{lng}&language=fr&region=ci&key={ApiKey}";
-                using var fallback = await GetJsonAsync(client, url, ct);
-                if (fallback is null) return null;
-                return PickReverseResult(fallback.RootElement, lat, lng);
-            }
-            if (status != "OK")
+            if (status is not ("OK" or "ZERO_RESULTS"))
             {
                 var detail = doc.RootElement.TryGetProperty("error_message", out var err)
                     ? err.GetString()
@@ -177,7 +170,12 @@ public class GoogleMapsService(
                 return null;
             }
 
-            return PickReverseResult(doc.RootElement, lat, lng);
+            if (PickReverseResult(doc.RootElement, lat, lng) is { } named) return named;
+
+            // No street with a name here: the town is still better than a code.
+            url = $"{MapsBase}/geocode/json?latlng={lat},{lng}&language=fr&region=ci&key={ApiKey}";
+            using var wider = await GetJsonAsync(client, url, ct);
+            return wider is null ? null : PickReverseResult(wider.RootElement, lat, lng);
         }
         catch (Exception ex)
         {
@@ -366,32 +364,35 @@ public class GoogleMapsService(
         }
     }
 
+    /// <summary>
+    /// The first address a person can read out. Around Conakry most buildings
+    /// come back as a map code ("G8PC+VHP, Conakry") and many streets as
+    /// "Route Sans Nom"; neither tells a driver or a family where the rider is.
+    /// </summary>
     private static GeoReverseResult? PickReverseResult(JsonElement root, double lat, double lng)
     {
-        if (!root.TryGetProperty("results", out var results) || results.GetArrayLength() == 0)
-            return null;
+        if (!root.TryGetProperty("results", out var results)) return null;
 
-        JsonElement? chosen = null;
         foreach (var item in results.EnumerateArray())
         {
-            if (!item.TryGetProperty("types", out var types)) continue;
-            var labels = types.EnumerateArray().Select(t => t.GetString() ?? "").ToArray();
-            if (labels.Any(t => t is "street_address" or "premise" or "subpremise" or "route"
-                    or "point_of_interest" or "establishment"))
-            {
-                chosen = item;
-                break;
-            }
-        }
-        chosen ??= results[0];
+            var address = item.GetProperty("formatted_address").GetString() ?? "";
+            if (address.Length == 0 || UnreadableAddress().IsMatch(address)) continue;
 
-        var address = chosen.Value.GetProperty("formatted_address").GetString() ?? "";
-        var loc = chosen.Value.GetProperty("geometry").GetProperty("location");
-        return new GeoReverseResult(
-            address,
-            loc.TryGetProperty("lat", out var snappedLat) ? snappedLat.GetDouble() : lat,
-            loc.TryGetProperty("lng", out var snappedLng) ? snappedLng.GetDouble() : lng);
+            // A building's own point is kept; a street or a town can be far off.
+            var exact = item.TryGetProperty("types", out var types) &&
+                types.EnumerateArray().Any(t => t.GetString() is "street_address" or "premise" or "subpremise");
+            var loc = item.GetProperty("geometry").GetProperty("location");
+            return exact
+                ? new GeoReverseResult(address, loc.GetProperty("lat").GetDouble(), loc.GetProperty("lng").GetDouble())
+                : new GeoReverseResult(address, lat, lng);
+        }
+        return null;
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^([23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}\b|Route Sans Nom|Unnamed Road)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex UnreadableAddress();
 
     // ── ETA / Distance Matrix ─────────────────────────────────────────────────
 

@@ -87,6 +87,13 @@ internal static class NoticesFr
 
     private static readonly Dictionary<string, string> Exact = new()
     {
+        ["Are you OK?"] = "Tout va bien ?",
+        ["The car has been stopped for a while. Tap to answer."] = "La voiture est arrêtée depuis un moment. Touchez pour répondre.",
+        ["The car has left the planned route. Tap to answer."] = "La voiture a quitté l'itinéraire prévu. Touchez pour répondre.",
+        ["Someone following your trip"] = "Quelqu'un suit votre trajet",
+        ["I see you"] = "Je te vois",
+        ["Call me"] = "Appelle-moi",
+        ["Have a safe trip"] = "Bonne route",
         ["Courier assigned"] = "Coursier trouvé",
         ["A courier is on the way to pick up your package"] = "Un coursier vient récupérer votre colis",
         ["Driver assigned"] = "Chauffeur trouvé",

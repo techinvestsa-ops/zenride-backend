@@ -550,6 +550,7 @@ public class StartCoRideDepartureHandler(
             booking.Status = CoRideBookingStatus.DriverArriving;
 
         listing.Status = "departed";
+        listing.StartedAt ??= DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         await CoRideNotify.NotifyListingBookingsAsync(
             realtime, push, db, listing, CoRideBookingStatus.DriverArriving, ct);

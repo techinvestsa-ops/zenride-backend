@@ -56,6 +56,8 @@ public static class EntityId
     public static string ForCoRideRequest()         => $"crq_{Base()}";
     public static string ForDeviceDiagnostic()      => $"ddi_{Base()}";
     public static string ForUserPaymentMethod()      => $"pm_{Base()}";
+    public static string ForTripShare()             => $"shr_{Base()}";
+    public static string ForTripSafetyCheck()       => $"chk_{Base()}";
     public static string ForMessage()               => $"msg_{Base()}";
     public static string ForSupportTicketMessage()  => $"tmg_{Base()}";
 

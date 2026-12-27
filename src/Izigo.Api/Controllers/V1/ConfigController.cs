@@ -40,6 +40,17 @@ public class ConfigController(ICurrentUserService currentUser) : BaseController
         return Ok(result);
     }
 
+    // ── GET /config/web-map ───────────────────────────────────────────────────
+    // The map key for the public tracking page. Browsers always see a web key, so
+    // it must be its own key, limited to our website and to the Maps JavaScript API.
+    // Never return GoogleMaps:ApiKey here. Empty: the page draws the route itself.
+
+    [AllowAnonymous]
+    [Microsoft.AspNetCore.Cors.EnableCors(SafetyController.PublicCors)]
+    [HttpGet("config/web-map")]
+    public IActionResult GetWebMap([FromServices] IConfiguration config)
+        => Ok(new { key = config["GoogleMaps:WebKey"] ?? "" });
+
     // ── GET /zones ────────────────────────────────────────────────────────────
     // Geofence polygons + per-zone verticals_enabled.
 

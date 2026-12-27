@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Izigo.Application.Features.Profile.Commands;
 using Izigo.Application.Tests.Helpers;
+using Izigo.Application.Features.Profile.Dtos;
 using Izigo.Domain.Enums;
 using Xunit;
 using WalletEntity = Izigo.Domain.Entities.Wallet;
@@ -163,6 +164,25 @@ public class ProfileCommandTests
         result.Relationship.Should().Be("Sister");
         result.NotifyOnTripStart.Should().BeTrue();
         db.EmergencyContacts.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task The_same_number_is_kept_as_one_contact()
+    {
+        using var db = DbContextFactory.Create();
+        var userId = Guid.NewGuid().ToString();
+        var add = new AddEmergencyContactHandler(db);
+        var first = await add.Handle(new AddEmergencyContactCommand(userId, "Fatou", "+224621111111", "Sister", false), CancellationToken.None);
+
+        var again = await add.Handle(new AddEmergencyContactCommand(userId, "Fatou Bah", "+224621111111", null, true), CancellationToken.None);
+
+        again.Should().Be(first with { Name = "Fatou Bah", NotifyOnTripStart = true });
+        db.EmergencyContacts.Should().HaveCount(1);
+
+        var other = await add.Handle(new AddEmergencyContactCommand(userId, "Sira", "+224622222222", null, false), CancellationToken.None);
+        var edit = () => new UpdateEmergencyContactHandler(db).Handle(
+            new UpdateEmergencyContactCommand(userId, other.Id, new UpdateEmergencyContactRequest(null, "+224621111111", null, null)), CancellationToken.None);
+        await edit.Should().ThrowAsync<InvalidOperationException>().WithMessage("*already have*");
     }
 
     // ── DeleteEmergencyContactHandler ─────────────────────────────────────────

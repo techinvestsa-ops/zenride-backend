@@ -11,17 +11,6 @@ public record SosDto(
     DateTime CreatedAt
 );
 
-public record SharedTripDto(
-    string Code,
-    string Status,
-    string PickupLabel,
-    string DropoffLabel,
-    string? DriverFirstName,
-    string? VehiclePlate,
-    string? EncodedPolyline,
-    DateTime? EstimatedArrival
-);
-
 public record ShareTokenDto(string ShareUrl, DateTime ExpiresAt);
 
 // Requests

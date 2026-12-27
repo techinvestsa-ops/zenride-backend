@@ -90,6 +90,8 @@ public record EmergencyContactDto(
     bool NotifyOnTripStart
 );
 
+public record UpdateEmergencyContactRequest(string? Name, string? Phone, string? Relationship, bool? NotifyOnTripStart);
+
 public record AddEmergencyContactRequest(
     string Name,
     string Phone,

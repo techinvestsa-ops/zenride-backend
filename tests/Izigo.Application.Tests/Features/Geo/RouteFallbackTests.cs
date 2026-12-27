@@ -44,6 +44,32 @@ public class RouteFallbackTests
         viaAirport.DurationS.Should().BeGreaterThan(direct.DurationS * 2);
     }
 
+    private static string Place(string type, string address) =>
+        $$"""{"types":["{{type}}"],"formatted_address":"{{address}}","geometry":{"location":{"lat":9.9,"lng":-13.9} } }""";
+
+    [Fact]
+    public async Task A_position_is_named_by_its_street_never_by_a_map_code()
+    {
+        var maps = Service("key", _ => (HttpStatusCode.OK, $$"""
+            {"status":"OK","results":[{{Place("premise", "G8PC+VHP, Conakry, Guinée")}},{{Place("route", "N1, Conakry, Guinée")}}]}
+            """));
+
+        var here = await maps.ReverseGeocodeAsync(9.5370, -13.6785);
+
+        here!.FormattedAddress.Should().Be("N1, Conakry, Guinée");
+        here.Lat.Should().Be(9.5370);   // where the rider is, not the middle of the road
+    }
+
+    [Fact]
+    public async Task With_no_named_street_the_town_is_used()
+    {
+        var maps = Service("key", url => (HttpStatusCode.OK, url.Contains("result_type")
+            ? $$"""{"status":"OK","results":[{{Place("route", "Route Sans Nom, Conakry, Guinée")}}]}"""
+            : $$"""{"status":"OK","results":[{{Place("plus_code", "J94W+22 Conakry, Guinée")}},{{Place("locality", "Conakry, Guinée")}}]}"""));
+
+        (await maps.ReverseGeocodeAsync(9.6050, -13.6050))!.FormattedAddress.Should().Be("Conakry, Guinée");
+    }
+
     [Fact]
     public async Task The_directions_backup_sends_the_stops_and_counts_every_leg()
     {

@@ -2,6 +2,8 @@ using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Settings;
+using Izigo.Application.Common.Validators;
+using Izigo.Application.Features.Sharing.Helpers;
 using Izigo.Application.Features.Quotes.Dtos;
 using Izigo.Application.Features.Quotes.Helpers;
 using Izigo.Application.Features.Admin.Realtime;
@@ -92,7 +94,16 @@ public class CreateRideHandler(IApplicationDbContext db, IIdempotencyService ide
             !await db.FeatureFlags.AnyAsync(f => f.Key == ScheduledRides.FlagKey && f.Market == TripMarket && f.Enabled, ct))
             throw new InvalidOperationException("CONFLICT: Booking rides for later is not available yet.");
 
-        if (scheduledAt is null && req.ForSomeoneElse is null)
+        var passenger = req.ForSomeoneElse is { } other ? CleanPassenger(other) : null;
+        if (passenger is not null)
+        {
+            // Your own ride and theirs can run together; more than that is not one person booking.
+            var others = await db.Trips.CountAsync(t => t.RiderId == cmd.RiderId && t.Vertical == Vertical.Ride &&
+                t.ForSomeoneElseName != null && !RideProjector.TerminalStates.Contains(t.JobState), ct);
+            if (others >= MaxRidesForOthers)
+                throw new InvalidOperationException($"CONFLICT: You can have {MaxRidesForOthers} rides for other people at a time.");
+        }
+        else if (scheduledAt is null)
             await ReplaceUnansweredRideAsync(cmd.RiderId, ct);
 
         quote.PromoCode = option.Fare.Discount > 0 ? option.Fare.PromoCode ?? quote.PromoCode : null;
@@ -141,11 +152,18 @@ public class CreateRideHandler(IApplicationDbContext db, IIdempotencyService ide
             ScheduledAt    = scheduledAt,
             NoteToDriver   = req.Note,
 
-            ForSomeoneElseName  = req.ForSomeoneElse?.Name,
-            ForSomeoneElsePhone = req.ForSomeoneElse?.Phone
+            ForSomeoneElseName  = passenger?.Name,
+            ForSomeoneElsePhone = passenger?.Phone
         };
 
         db.Trips.Add(trip);
+        if (passenger is not null)
+            // Their own link: the driver, the car and, once it is there, the start code.
+            db.TripShares.Add(new TripShare
+            {
+                Token = ShareLinks.NewToken(), OwnerId = cmd.RiderId, SubjectId = trip.Id,
+                Kind = "passenger", Name = passenger.Name, Phone = passenger.Phone,
+            });
         db.TripStateHistories.Add(new TripStateHistory
         {
             TripId      = trip.Id,
@@ -174,6 +192,17 @@ public class CreateRideHandler(IApplicationDbContext db, IIdempotencyService ide
                 System.Text.Json.JsonSerializer.Serialize(result, _jsonOpts), 200, ct);
 
         return result;
+    }
+
+    private const int MaxRidesForOthers = 2;
+
+    private static ForSomeoneElseDto CleanPassenger(ForSomeoneElseDto p)
+    {
+        var name = p.Name?.Trim() ?? "";
+        if (name.Length is < 2 or > 60) throw new ArgumentException("VALIDATION_ERROR: Enter the passenger's name.");
+        var phone = p.Phone?.Trim() ?? "";
+        PhoneValidator.Validate(phone, "phone");
+        return new ForSomeoneElseDto(name, phone);
     }
 
     /// <summary>

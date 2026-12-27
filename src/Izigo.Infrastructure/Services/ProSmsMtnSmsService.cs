@@ -20,6 +20,9 @@ public class ProSmsMtnSmsService(
         "DELIVERED_TO_HANDSET",
     };
 
+    public bool NotSetUp =>
+        string.IsNullOrWhiteSpace(config["Sms:ApiUser"]) || string.IsNullOrWhiteSpace(config["Sms:ApiKey"]);
+
     public async Task SendAsync(string to, string message, CancellationToken ct = default)
     {
         var apiUser  = config["Sms:ApiUser"];

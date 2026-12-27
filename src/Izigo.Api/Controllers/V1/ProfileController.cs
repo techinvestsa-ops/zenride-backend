@@ -126,6 +126,12 @@ public class ProfileController(ICurrentUserService currentUser) : BaseController
     }
 
     [Authorize(Policy = "RiderPolicy")]
+    [HttpPatch("emergency-contacts/{id}")]
+    public async Task<IActionResult> UpdateEmergencyContact(
+        string id, [FromBody] UpdateEmergencyContactRequest req, CancellationToken ct)
+        => Ok(await Mediator.Send(new UpdateEmergencyContactCommand(currentUser.UserId!, id, req), ct));
+
+    [Authorize(Policy = "RiderPolicy")]
     [HttpDelete("emergency-contacts/{id}")]
     public async Task<IActionResult> DeleteEmergencyContact(string id, CancellationToken ct)
     {

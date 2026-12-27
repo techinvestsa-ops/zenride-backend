@@ -141,6 +141,8 @@ public static class ServiceExtensions
             opts.AddPolicy("auth",        ctx => PerIp(ctx, 60, TimeSpan.FromMinutes(10)));
             opts.AddPolicy("check_avail", ctx => PerIp(ctx, 20, TimeSpan.FromMinutes(1)));
 
+            opts.AddPolicy("share_reply", ctx => PerIp(ctx, 30, TimeSpan.FromMinutes(5)));
+
             opts.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
             {
                 var user = ctx.User.Identity?.IsAuthenticated == true ? ctx.User.FindFirst("sub")?.Value : null;
@@ -194,6 +196,7 @@ public static class ServiceExtensions
         services.Configure<AppSettings>        (config.GetSection("App"));
         services.Configure<QuoteSettings>      (config.GetSection("Quote"));
         services.Configure<OpsSettings>        (config.GetSection("Ops"));
+        services.Configure<SafetySettings>     (config.GetSection("Safety"));
         services.Configure<AdminAuthSettings>  (config.GetSection("AdminAuth"));
         services.Configure<DispatchSettings>   (config.GetSection("DispatchDefaults"));
         return services;
@@ -232,6 +235,8 @@ public static class ServiceExtensions
         services.AddScoped<GenericJobProcessor>();
         services.AddScoped<DispatchJobProcessor>();
         services.AddScoped<LocationPointCleanupJob>();
+        services.AddScoped<Izigo.Application.Features.Sharing.TripWatch>();
+        services.AddScoped<TripWatchJob>();
         services.AddHttpClient("fcm");
         // CinetPay rejects requests without a User-Agent (its error 1010).
         services.AddHttpClient("payment", c =>

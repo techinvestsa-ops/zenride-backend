@@ -28,6 +28,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<CoRideListing> CoRideListings => Set<CoRideListing>();
     public DbSet<CoRideBooking> CoRideBookings => Set<CoRideBooking>();
     public DbSet<Package> Packages => Set<Package>();
+    public DbSet<TripShare> TripShares => Set<TripShare>();
+    public DbSet<TripSafetyCheck> TripSafetyChecks => Set<TripSafetyCheck>();
     public DbSet<Wallet> Wallets => Set<Wallet>();
     public DbSet<WalletTransaction> WalletTransactions => Set<WalletTransaction>();
     public DbSet<DriverWallet> DriverWallets => Set<DriverWallet>();
@@ -92,6 +94,13 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         modelBuilder.Entity<Trip>().HasIndex(t => new { t.DriverId, t.JobState });
         modelBuilder.Entity<Trip>().HasIndex(t => new { t.RiderId, t.CreatedAt });
         modelBuilder.Entity<Trip>().HasIndex(t => new { t.Market, t.JobState, t.CreatedAt });
+
+        // Every open tracking page asks by token every few seconds.
+        modelBuilder.Entity<TripShare>().Property(s => s.Token).HasMaxLength(64);
+        modelBuilder.Entity<TripShare>().HasIndex(s => s.Token).IsUnique();
+        modelBuilder.Entity<TripShare>().HasIndex(s => s.SubjectId);
+        modelBuilder.Entity<TripSafetyCheck>().HasIndex(c => new { c.OwnerId, c.CreatedAt });
+        modelBuilder.Entity<TripSafetyCheck>().HasIndex(c => c.SubjectId);
 
         // ── Lost-update protection ──────────────────────────────────────────
         // An UPDATE only applies if these still hold what was read. Otherwise two
