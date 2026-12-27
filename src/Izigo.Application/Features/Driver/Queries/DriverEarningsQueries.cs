@@ -9,7 +9,7 @@ namespace Izigo.Application.Features.Driver.Queries;
 
 /// <summary>A co-ride seat the driver was paid for. Seats are bookings, not trips.</summary>
 internal sealed record SeatEarning(
-    string Id, string ListingId, long Earnings, PaymentMethod PaymentMethod, DateTime CompletedAt);
+    string Id, string ListingId, long Earnings, long Commission, PaymentMethod PaymentMethod, DateTime CompletedAt);
 
 internal static class DriverSeatEarnings
 {
@@ -22,7 +22,7 @@ internal static class DriverSeatEarnings
         IApplicationDbContext db, string driverId, DateTime from, CancellationToken ct) =>
         Paid(db, driverId)
             .Where(b => b.AlightedAt >= from)
-            .Select(b => new SeatEarning(b.Id, b.ListingId, b.DriverEarnings, b.PaymentMethod, b.AlightedAt!.Value))
+            .Select(b => new SeatEarning(b.Id, b.ListingId, b.DriverEarnings, b.Total - b.DriverEarnings, b.PaymentMethod, b.AlightedAt!.Value))
             .ToListAsync(ct);
 }
 
@@ -35,33 +35,54 @@ public class GetEarningsHandler(IApplicationDbContext db)
 {
     public async Task<EarningsSummaryDto> Handle(GetEarningsQuery req, CancellationToken ct)
     {
-        var from = req.Period switch
+        var today  = DateTime.UtcNow.Date;
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        var (from, to) = req.Period switch
         {
-            "week"  => DateTime.UtcNow.Date.AddDays(-7),
-            "month" => DateTime.UtcNow.Date.AddDays(-30),
-            _       => DateTime.MinValue
+            "week"         => (today.AddDays(-7), DateTime.MaxValue),
+            "month"        => (today.AddDays(-30), DateTime.MaxValue),
+            "current_week" => (monday, DateTime.MaxValue),
+            "last_week"    => (monday.AddDays(-7), monday),
+            "quarter"      => (today.AddDays(-90), DateTime.MaxValue),
+            _              => (DateTime.MinValue, DateTime.MaxValue)
         };
 
         var trips = await db.Trips
             .Where(t => t.DriverId == req.DriverId &&
                         t.JobState == JobState.Completed &&
-                        (from == DateTime.MinValue || t.CompletedAt >= from))
+                        (from == DateTime.MinValue || t.CompletedAt >= from) &&
+                        (to == DateTime.MaxValue || t.CompletedAt < to))
+            .Select(t => new { t.Vertical, t.PaymentMethod, t.DriverEarnings, t.CommissionAmount })
             .ToListAsync(ct);
 
-        var seats = await DriverSeatEarnings.SinceAsync(db, req.DriverId, from, ct);
+        var seats = (await DriverSeatEarnings.SinceAsync(db, req.DriverId, from, ct))
+            .Where(s => s.CompletedAt < to).ToList();
 
         var dp = await db.DriverProfiles.FirstOrDefaultAsync(d => d.UserId == req.DriverId, ct);
+
+        var cashTrips  = trips.Where(t => t.PaymentMethod == PaymentMethod.Cash).ToList();
+        var paidInApp  = trips.Where(t => t.PaymentMethod != PaymentMethod.Cash).ToList();
+        var cashSeats  = seats.Where(s => s.PaymentMethod == PaymentMethod.Cash).ToList();
+        var seatsInApp = seats.Where(s => s.PaymentMethod != PaymentMethod.Cash).ToList();
+        var deliveries = paidInApp.Where(t => t.Vertical == Vertical.Package).ToList();
+        var rides      = paidInApp.Where(t => t.Vertical != Vertical.Package).ToList();
 
         return new EarningsSummaryDto(
             TotalEarnings:      trips.Sum(t => t.DriverEarnings) + seats.Sum(s => s.Earnings),
             TotalTrips:         trips.Count + seats.Select(s => s.ListingId).Distinct().Count(),
             TotalOnlineMinutes: (dp?.OnlineSecondsToday ?? 0) / 60,
-            CashEarnings:       trips.Where(t => t.PaymentMethod == PaymentMethod.Cash).Sum(t => t.DriverEarnings)
-                                + seats.Where(s => s.PaymentMethod == PaymentMethod.Cash).Sum(s => s.Earnings),
-            WalletEarnings:     trips.Where(t => t.PaymentMethod != PaymentMethod.Cash).Sum(t => t.DriverEarnings)
-                                + seats.Where(s => s.PaymentMethod != PaymentMethod.Cash).Sum(s => s.Earnings),
+            CashEarnings:       cashTrips.Sum(t => t.DriverEarnings) + cashSeats.Sum(s => s.Earnings),
+            WalletEarnings:     paidInApp.Sum(t => t.DriverEarnings) + seatsInApp.Sum(s => s.Earnings),
             Currency:           await MarketMoney.CurrencyAsync(db, ct),
-            Period:             req.Period);
+            Period:             req.Period,
+            Commission:         trips.Sum(t => t.CommissionAmount) + seats.Sum(s => s.Commission),
+            CashTripFares:      cashTrips.Sum(t => t.DriverEarnings + t.CommissionAmount),
+            InAppTripFares:     paidInApp.Sum(t => t.DriverEarnings + t.CommissionAmount),
+            SeatFares:          seats.Sum(s => s.Earnings + s.Commission),
+            WalletRideEarnings: rides.Sum(t => t.DriverEarnings) + seatsInApp.Sum(s => s.Earnings),
+            WalletRides:        rides.Count + seatsInApp.Select(s => s.ListingId).Distinct().Count(),
+            WalletDeliveryEarnings: deliveries.Sum(t => t.DriverEarnings),
+            WalletDeliveries:   deliveries.Count);
     }
 }
 
@@ -81,18 +102,19 @@ public class GetEarningsSeriesHandler(IApplicationDbContext db)
             .Where(t => t.DriverId == req.DriverId &&
                         t.JobState == JobState.Completed &&
                         t.CompletedAt >= from)
-            .Select(t => new { t.Id, CompletedAt = t.CompletedAt!.Value, t.DriverEarnings })
+            .Select(t => new { t.Id, CompletedAt = t.CompletedAt!.Value, t.DriverEarnings, t.CommissionAmount })
             .ToListAsync(ct);
         var seats = await DriverSeatEarnings.SinceAsync(db, req.DriverId, from, ct);
 
         var series = trips
-            .Concat(seats.Select(s => new { Id = s.ListingId, s.CompletedAt, DriverEarnings = s.Earnings }))
+            .Concat(seats.Select(s => new { Id = s.ListingId, s.CompletedAt, DriverEarnings = s.Earnings, CommissionAmount = s.Commission }))
             .GroupBy(t => t.CompletedAt.Date.ToString("yyyy-MM-dd"))
             .OrderBy(g => g.Key)
             .Select(g => new EarningsSeriesItemDto(
                 Date:     g.Key,
                 Earnings: g.Sum(t => t.DriverEarnings),
-                Trips:    g.Select(t => t.Id).Distinct().Count()))
+                Trips:    g.Select(t => t.Id).Distinct().Count(),
+                Commission: g.Sum(t => t.CommissionAmount)))
             .ToArray();
 
         return new EarningsSeriesDto(req.Granularity, series);

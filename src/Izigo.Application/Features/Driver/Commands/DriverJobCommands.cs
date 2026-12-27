@@ -792,25 +792,17 @@ file static class JobNotify
         string riderId, string title, string body, string tripId,
         CancellationToken ct)
     {
-        var token = await db.UserDevices
-            .Where(d => d.UserId == riderId && d.FcmToken != null)
-            .OrderByDescending(d => d.UpdatedAt)
-            .Select(d => d.FcmToken!)
-            .FirstOrDefaultAsync(ct);
-
-        if (token == null) return;
-
         // Deliveries run on trips too, but the sender opens the package.
         var trip = await db.Trips.FirstOrDefaultAsync(t => t.Id == tripId, ct);
         var package = trip?.Vertical == Vertical.Package
             ? await Packages.Helpers.PackageTripSync.FindByTripAsync(db, trip, ct)
             : null;
 
-        await push.SendAsync(token, title, body,
+        await Notices.SendAsync(db, push, riderId, title, body,
             type:     package == null ? "ride.status_changed" : "package.status_changed",
             entityId: package?.Id ?? tripId,
             deepLink: package == null ? $"izigo://ride/{tripId}" : $"izigo://package/{package.Id}",
-            ct:       ct);
+            NotificationGroup.Trip, ct);
     }
 
     public static string? MaskPhone(string? phone)

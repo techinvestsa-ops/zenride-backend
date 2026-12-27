@@ -1,5 +1,6 @@
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Chat.Dtos;
+using Izigo.Application.Features.Chat.Helpers;
 using Izigo.Application.Features.Chat.Queries;
 using Izigo.Application.Features.Realtime.Dtos;
 using Izigo.Domain.Common;
@@ -23,8 +24,9 @@ public class GetOrCreateTripConversationHandler(IApplicationDbContext db)
         var trip = await db.Trips
             .Include(t => t.Conversation)
             .FirstOrDefaultAsync(t => t.Id == cmd.TripId &&
-                (t.RiderId == cmd.UserId || t.DriverId == cmd.UserId), ct)
-            ?? throw new KeyNotFoundException("Trip not found or access denied.");
+                (t.RiderId == cmd.UserId || t.DriverId == cmd.UserId), ct);
+        // The apps open a co-ride chat with the seat's booking id.
+        if (trip is null) return await ForBookingAsync(cmd, ct);
 
         if (trip.Conversation != null)
         {
@@ -45,6 +47,23 @@ public class GetOrCreateTripConversationHandler(IApplicationDbContext db)
         return new ConversationDto(conv.Id, "trip", trip.Id, trip.Code,
             Counterpart: null, 0, null, false, conv.CreatedAt);
     }
+
+    private async Task<ConversationDto> ForBookingAsync(GetOrCreateTripConversationCommand cmd, CancellationToken ct)
+    {
+        var isParty = await db.CoRideBookings.AnyAsync(b => b.Id == cmd.TripId &&
+            (b.RiderId == cmd.UserId || b.Listing.DriverId == cmd.UserId), ct);
+        if (!isParty) throw new KeyNotFoundException("Trip not found or access denied.");
+
+        var conv = await db.Conversations.FirstOrDefaultAsync(c => c.CoRideBookingId == cmd.TripId, ct);
+        if (conv is null)
+        {
+            conv = new Conversation { Kind = ConversationKind.Trip, CoRideBookingId = cmd.TripId };
+            db.Conversations.Add(conv);
+            await db.SaveChangesAsync(ct);
+        }
+        return new ConversationDto(conv.Id, "trip", cmd.TripId, TripCode: null,
+            Counterpart: null, 0, null, conv.IsClosed, conv.CreatedAt);
+    }
 }
 
 // ── POST /conversations/{id}/messages ────────────────────────────────────────
@@ -59,8 +78,8 @@ public class SendMessageHandler(IApplicationDbContext db, IRealtimeService realt
     {
         var req = cmd.Request;
 
-        _ = await db.Conversations.FirstOrDefaultAsync(c => c.Id == cmd.ConversationId, ct)
-            ?? throw new KeyNotFoundException("Conversation not found.");
+        var (conv, parties) = await ChatParties.RequireAsync(db, cmd.ConversationId, cmd.SenderId, ct);
+        var senderRole = parties.RoleOf(cmd.SenderId);
 
         if (!Enum.TryParse<MessageType>(req.Type, true, out var msgType))
             throw new ArgumentException("VALIDATION_ERROR: Invalid message type.");
@@ -78,7 +97,7 @@ public class SendMessageHandler(IApplicationDbContext db, IRealtimeService realt
         {
             ConversationId = cmd.ConversationId,
             SenderId       = cmd.SenderId,
-            SenderRole     = cmd.SenderRole,
+            SenderRole     = senderRole,
             Type           = msgType,
             Body           = req.Body,
             MediaUrl       = req.MediaUrl,
@@ -91,36 +110,27 @@ public class SendMessageHandler(IApplicationDbContext db, IRealtimeService realt
 
         var dto = GetConversationsHandler.MapMessage(message);
 
-        // chat.message → presence-trip channel (both parties see it in real-time)
-        // Also push to the recipient's private channel in case they're not in the trip room.
-        var conv = await db.Conversations
-            .FirstOrDefaultAsync(c => c.Id == cmd.ConversationId, ct);
-
         var msgEvent = new ChatMessageEvent(cmd.ConversationId, new ChatMessageInfo(
             dto.Id, dto.SenderId, dto.SenderRole, dto.Type, dto.Body, dto.MediaUrl,
-            dto.DurationS, dto.LocalId, dto.IsRead, dto.SentAt));
+            dto.DurationS, dto.LocalId, dto.IsRead, dto.SentAt), parties.SubjectId);
 
-        if (conv?.TripId != null)
-        {
+        // chat.message → presence-trip channel (both parties see it in real-time)
+        // Also push to the recipient's private channel in case they're not in the trip room.
+        // Co-ride seats have no room, so the private channel is their only route.
+        if (conv.TripId != null)
             await realtime.PublishToTripAsync(conv.TripId, "chat.message", msgEvent, ct);
 
-            // Also notify the other party's private channel
-            var trip = await db.Trips.FirstOrDefaultAsync(t => t.Id == conv.TripId, ct);
-            if (trip != null)
-            {
-                var recipientId = cmd.SenderRole == "driver" ? trip.RiderId : trip.DriverId;
-                if (recipientId != null)
-                {
-                    if (cmd.SenderRole == "driver")
-                        await realtime.PublishToUserAsync(recipientId, "chat.message", msgEvent, ct);
-                    else
-                        await realtime.PublishToDriverAsync(recipientId, "chat.message", msgEvent, ct);
+        var recipientId = senderRole == "driver" ? parties.RiderId : parties.DriverId;
+        if (recipientId != null)
+        {
+            if (senderRole == "driver")
+                await realtime.PublishToUserAsync(recipientId, "chat.message", msgEvent, ct);
+            else
+                await realtime.PublishToDriverAsync(recipientId, "chat.message", msgEvent, ct);
 
-                    // A push too, so the message reaches a recipient whose app is closed
-                    // or in the background, where realtime events do not arrive.
-                    await PushChatAsync(recipientId, cmd.SenderId, conv.TripId, req.Body, ct);
-                }
-            }
+            // A push too, so the message reaches a recipient whose app is closed
+            // or in the background, where realtime events do not arrive.
+            await PushChatAsync(recipientId, cmd.SenderId, parties.SubjectId, req.Body, ct);
         }
 
         return dto;
@@ -163,6 +173,7 @@ public class MarkConversationReadHandler(IApplicationDbContext db)
 {
     public async Task Handle(MarkConversationReadCommand cmd, CancellationToken ct)
     {
+        await ChatParties.RequireAsync(db, cmd.ConversationId, cmd.UserId, ct);
         var now = DateTime.UtcNow;
         await db.Messages
             .Where(m => m.ConversationId == cmd.ConversationId &&

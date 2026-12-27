@@ -1,6 +1,7 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Domain.Entities;
-using Microsoft.EntityFrameworkCore;
+using Izigo.Domain.Enums;
 
 namespace Izigo.Application.Features.Rides.Helpers;
 
@@ -20,19 +21,7 @@ internal static class DriverCancelNotice
             reason
         }, ct);
 
-        var fcmToken = await db.UserDevices
-            .Where(d => d.UserId == trip.DriverId && d.FcmToken != null)
-            .OrderByDescending(d => d.UpdatedAt)
-            .Select(d => d.FcmToken!)
-            .FirstOrDefaultAsync(ct);
-
-        if (fcmToken is not null)
-            await push.SendAsync(fcmToken,
-                title:    title,
-                body:     body,
-                type:     "job.updated",
-                entityId: trip.Id,
-                deepLink: $"izigo://driver/job/{trip.Id}",
-                ct:       ct);
+        await Notices.SendAsync(db, push, trip.DriverId, title, body, "job.updated", trip.Id,
+            $"izigo://driver/job/{trip.Id}", NotificationGroup.Trip, ct);
     }
 }

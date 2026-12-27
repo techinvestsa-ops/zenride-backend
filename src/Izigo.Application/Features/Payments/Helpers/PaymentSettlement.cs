@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using System.Text.Json;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Domain.Entities;
@@ -64,6 +65,9 @@ public static class PaymentSettlement
             ReferenceId  = payment.Id,
             Status       = PaymentStatus.Succeeded,
         });
+        await Notices.KeepAsync(db, payment.UserId, "Money added",
+            $"{payment.Amount:N0} {wallet.Currency} is now in your wallet", "wallet.topup", null,
+            NotificationGroup.Payment, ct);
     }
 
     // {"id":"EV_…","type":"checkout.session.completed","data":{"client_reference":…,"amount":"…",

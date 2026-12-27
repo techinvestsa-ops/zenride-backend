@@ -84,7 +84,8 @@ public class TrackPackageHandler(IApplicationDbContext db)
             RecipientName: pkg.RecipientName,
             EstimatedDelivery: null,   // requires route ETA — wired when geo service is live
             PickedUpAt: pkg.PickedUpAt,
-            DeliveredAt: pkg.DeliveredAt);
+            DeliveredAt: pkg.DeliveredAt,
+            CreatedAt: pkg.CreatedAt);
     }
 }
 
@@ -157,6 +158,8 @@ internal static class PackageMapper
             StartedAt: tripTimes?.StartedAt,
             Instructions: pkg.Instructions,
             StartOtp: tripTimes?.JobState == JobState.ArrivedAtPickup ? tripTimes.StartOtp : null,
-            DeliveryCode: isFinal || pkg.Status == PackageStatus.Searching ? null : pkg.DeliveryCode);
+            DeliveryCode: isFinal || pkg.Status == PackageStatus.Searching ? null : pkg.DeliveryCode,
+            // A photo proof has a reference of its own, which means nothing to the sender.
+            ProofCode: pkg.Status == PackageStatus.Delivered && pkg.ProofCode == pkg.DeliveryCode ? pkg.ProofCode : null);
     }
 }

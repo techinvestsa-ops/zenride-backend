@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Payments.Commands;
 using Izigo.Application.Features.Payments.Dtos;
@@ -128,6 +129,10 @@ public class TransferHandler(IApplicationDbContext db, IRealtimeService realtime
             Status       = PaymentStatus.Succeeded,
         });
 
+        var senderName = await db.Users.Where(u => u.Id == cmd.SenderId).Select(u => u.FirstName).FirstOrDefaultAsync(ct);
+        await Notices.KeepAsync(db, req.RecipientUserId, "Money received",
+            $"{(string.IsNullOrWhiteSpace(senderName) ? "ZenRide" : senderName)} sent you {req.Amount:N0} {recipientWallet.Currency}",
+            "wallet.transfer_in", null, NotificationGroup.Payment, ct);
         await db.SaveChangesAsync(ct);
 
         // wallet.balance_changed → both parties' private channels

@@ -84,6 +84,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
         // Every online driver adds a point every few seconds.
         modelBuilder.Entity<DriverLocationPoint>().HasIndex(p => new { p.DriverId, p.RecordedAt });
+        modelBuilder.Entity<Conversation>().HasIndex(c => c.CoRideBookingId).IsUnique();
         modelBuilder.Entity<DriverLocationPoint>().HasIndex(p => p.JobId);
         modelBuilder.Entity<DriverLocationPoint>().HasIndex(p => p.RecordedAt);
 

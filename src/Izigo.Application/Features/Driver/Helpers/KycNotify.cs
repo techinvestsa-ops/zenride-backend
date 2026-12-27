@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -96,18 +97,9 @@ internal static class KycNotify
             rejected_steps = steps,
         }, ct);
 
-        var token = await LatestFcmTokenAsync(db, driverUserId, ct);
-        if (token is null) return;
-
-        await push.SendAsync(
-            token,
-            pushTitle,
-            pushBody,
-            type: "kyc.status_changed",
-            entityId: driverUserId,
-            deepLink: "izigo://onboarding/kyc",
-            highPriority: status.Equals("rejected", StringComparison.OrdinalIgnoreCase),
-            ct: ct);
+        await Notices.SendAsync(db, push, driverUserId, pushTitle, pushBody,
+            "kyc.status_changed", driverUserId, "izigo://onboarding/kyc", NotificationGroup.System, ct,
+            highPriority: status.Equals("rejected", StringComparison.OrdinalIgnoreCase));
     }
 
     private static async Task PublishAdminKycEventAsync(
@@ -129,12 +121,4 @@ internal static class KycNotify
 
         await realtime.PublishToAdminAsync(market, "console.invalidate", new { scope = "kyc" }, ct);
     }
-
-    private static Task<string?> LatestFcmTokenAsync(
-        IApplicationDbContext db, string userId, CancellationToken ct)
-        => db.UserDevices
-            .Where(d => d.UserId == userId && d.FcmToken != null)
-            .OrderByDescending(d => d.LastActiveAt)
-            .Select(d => d.FcmToken!)
-            .FirstOrDefaultAsync(ct);
 }

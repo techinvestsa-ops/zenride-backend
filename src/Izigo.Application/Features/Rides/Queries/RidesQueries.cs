@@ -64,6 +64,12 @@ public class GetDriverLocationHandler(IApplicationDbContext db)
             .Where(t => t.Id == req.TripId && t.RiderId == req.UserId)
             .Select(t => t.DriverId)
             .FirstOrDefaultAsync(ct)
+            // A co-ride seat asks with its booking id, only while the ride is under way.
+            ?? await db.CoRideBookings
+                .Where(b => b.Id == req.TripId && b.RiderId == req.UserId &&
+                    (b.Status == CoRideBookingStatus.DriverArriving || b.Status == CoRideBookingStatus.InRide))
+                .Select(b => b.Listing.DriverId)
+                .FirstOrDefaultAsync(ct)
             ?? throw new KeyNotFoundException("Ride not found.");
 
         if (driverId == null)

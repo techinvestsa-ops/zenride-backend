@@ -7,10 +7,20 @@ public record EarningsSummaryDto(
     long CashEarnings,
     long WalletEarnings,
     string Currency,
-    string Period   // week | month | all
+    string Period,  // week | month | current_week | last_week | quarter | all
+    long Commission = 0,
+    // What riders paid, before commission. The three add up to TotalEarnings + Commission.
+    long CashTripFares = 0,
+    long InAppTripFares = 0,
+    long SeatFares = 0,
+    // Paid in the app, so it reached the driver's wallet.
+    long WalletRideEarnings = 0,
+    int WalletRides = 0,
+    long WalletDeliveryEarnings = 0,
+    int WalletDeliveries = 0
 );
 
-public record EarningsSeriesItemDto(string Date, long Earnings, int Trips);
+public record EarningsSeriesItemDto(string Date, long Earnings, int Trips, long Commission = 0);
 
 public record EarningsSeriesDto(string Granularity, EarningsSeriesItemDto[] Series);
 

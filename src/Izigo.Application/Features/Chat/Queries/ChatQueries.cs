@@ -1,5 +1,6 @@
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Chat.Dtos;
+using Izigo.Application.Features.Chat.Helpers;
 using Izigo.Application.Features.Rides.Helpers;
 using Izigo.Domain.Enums;
 using MediatR;
@@ -103,9 +104,7 @@ public class GetMessagesHandler(IApplicationDbContext db)
 {
     public async Task<List<MessageDto>> Handle(GetMessagesQuery req, CancellationToken ct)
     {
-        _ = await db.Conversations
-            .FirstOrDefaultAsync(c => c.Id == req.ConversationId, ct)
-            ?? throw new KeyNotFoundException("Conversation not found.");
+        await ChatParties.RequireAsync(db, req.ConversationId, req.UserId, ct);
 
         var q = db.Messages.Where(m => m.ConversationId == req.ConversationId);
 

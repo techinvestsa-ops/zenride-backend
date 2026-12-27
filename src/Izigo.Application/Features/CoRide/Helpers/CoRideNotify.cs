@@ -1,10 +1,10 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.CoRide.Dtos;
 using Izigo.Application.Features.CoRide.Queries;
 using Izigo.Application.Features.Realtime.Dtos;
 using Izigo.Domain.Entities;
 using Izigo.Domain.Enums;
-using Microsoft.EntityFrameworkCore;
 
 namespace Izigo.Application.Features.CoRide.Helpers;
 
@@ -25,25 +25,18 @@ internal static class CoRideNotify
 
         await realtime.PublishToUserAsync(booking.RiderId, "coride.booking_updated", payload, ct);
 
-        var token = await LatestFcmTokenAsync(db, booking.RiderId, ct);
-        if (token != null)
+        var (title, body) = booking.Status switch
         {
-            var (title, body) = booking.Status switch
-            {
-                CoRideBookingStatus.DriverArriving => ("Driver is on the way", "Your co-ride is departing soon"),
-                CoRideBookingStatus.InRide          => ("Co-ride started", "You are now on your shared ride"),
-                CoRideBookingStatus.Completed       => ("Co-ride completed", "Thanks for riding with ZenRide"),
-                CoRideBookingStatus.Cancelled       => ("Co-ride cancelled", booking.CancellationReason ?? "This trip was cancelled"),
-                _                                   => ("Co-ride update", $"Status: {booking.Status.ToString().ToLower()}"),
-            };
+            CoRideBookingStatus.Upcoming        => ("Co-ride booked", $"Leaving at {listing.DepartureAt:HH:mm}"),
+            CoRideBookingStatus.DriverArriving => ("Driver is on the way", "Your co-ride is departing soon"),
+            CoRideBookingStatus.InRide          => ("Co-ride started", "You are now on your shared ride"),
+            CoRideBookingStatus.Completed       => ("Co-ride completed", "Thanks for riding with ZenRide"),
+            CoRideBookingStatus.Cancelled       => ("Co-ride cancelled", booking.CancellationReason ?? "This trip was cancelled"),
+            _                                   => ("Co-ride update", $"Status: {booking.Status.ToString().ToLower()}"),
+        };
 
-            await push.SendAsync(
-                token, title, body,
-                type: "coride.booking_updated",
-                entityId: booking.Id,
-                deepLink: $"izigo://co-ride/booking/{booking.Id}",
-                ct: ct);
-        }
+        await Notices.SendAsync(db, push, booking.RiderId, title, body, "coride.booking_updated", booking.Id,
+            $"izigo://co-ride/booking/{booking.Id}", NotificationGroup.Trip, ct);
     }
 
     public static async Task NotifyDriverOfBookingAsync(
@@ -65,17 +58,12 @@ internal static class CoRideNotify
             departure_at = listing.DepartureAt,
         }, ct);
 
-        var token = await LatestFcmTokenAsync(db, listing.DriverId, ct);
-        if (token != null)
-            await push.SendAsync(
-                token,
-                title: cancelled ? "Co-ride booking cancelled" : "New co-ride booking",
-                body:  $"{booking.Seats} seat(s) {(cancelled ? "released" : "booked")} · " +
-                       $"{listing.FromLabel} → {listing.ToLabel} at {listing.DepartureAt:HH:mm}",
-                type: "coride.booking_received",
-                entityId: listing.Id,
-                deepLink: $"izigo://co-ride/listing/{listing.Id}",
-                ct: ct);
+        await Notices.SendAsync(db, push, listing.DriverId,
+            cancelled ? "Co-ride booking cancelled" : "New co-ride booking",
+            $"{booking.Seats} seat(s) {(cancelled ? "released" : "booked")} · " +
+            $"{listing.FromLabel} → {listing.ToLabel} at {listing.DepartureAt:HH:mm}",
+            "coride.booking_received", listing.Id,
+            $"izigo://co-ride/listing/{listing.Id}", NotificationGroup.Trip, ct);
     }
 
     public static async Task PublishRequestMatchedAsync(
@@ -89,16 +77,10 @@ internal static class CoRideNotify
         await realtime.PublishToUserAsync(request.RiderId, "coride.request_matched",
             new CoRideRequestMatchedEvent(request.Id, listing), ct);
 
-        var token = await LatestFcmTokenAsync(db, request.RiderId, ct);
-        if (token != null)
-            await push.SendAsync(
-                token,
-                title: "Co-ride match found",
-                body:  $"{listing.Driver.Name} is heading to {listing.To.Label}",
-                type: "coride.request_matched",
-                entityId: request.Id,
-                deepLink: $"izigo://co-ride/listing/{listing.Id}",
-                ct: ct);
+        await Notices.SendAsync(db, push, request.RiderId,
+            "Co-ride match found", $"{listing.Driver.Name} is heading to {listing.To.Label}",
+            "coride.request_matched", request.Id,
+            $"izigo://co-ride/listing/{listing.Id}", NotificationGroup.Trip, ct);
     }
 
     public static async Task NotifyListingBookingsAsync(
@@ -117,12 +99,4 @@ internal static class CoRideNotify
         foreach (var booking in bookings)
             await PublishBookingUpdatedAsync(realtime, push, db, booking, listing, ct);
     }
-
-    private static Task<string?> LatestFcmTokenAsync(
-        IApplicationDbContext db, string userId, CancellationToken ct)
-        => db.UserDevices
-            .Where(d => d.UserId == userId && d.FcmToken != null)
-            .OrderByDescending(d => d.UpdatedAt)
-            .Select(d => d.FcmToken!)
-            .FirstOrDefaultAsync(ct);
 }

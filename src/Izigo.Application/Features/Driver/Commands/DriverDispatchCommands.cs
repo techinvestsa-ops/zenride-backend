@@ -196,11 +196,40 @@ public class UpdateLocationHandler(IApplicationDbContext db, IRealtimeService re
             etaMin = LiveEta.Minutes(distanceM.Value, req.Speed);
         }
 
+        // A co-ride has no trip room: each passenger still travelling gets the car privately.
+        if (trip is null && await PublishToSeatsAsync(cmd.DriverId, req, ct)) return;
+
         var loc = new DriverLocationEvent(req.JobId, req.Lat, req.Lng, req.Heading, etaMin, distanceM, leg);
         await realtime.PublishToTripAsync(req.JobId, "driver.location", loc, ct);
 
         if (trip != null)
             await AdminRealtimeNotify.DriverLocationAsync(realtime, trip.Market, cmd.DriverId, loc, ct);
+    }
+
+    /// <summary>Returns false when the job id is not one of this driver's co-rides.</summary>
+    private async Task<bool> PublishToSeatsAsync(string driverId, UpdateLocationRequest req, CancellationToken ct)
+    {
+        var ride = await db.CoRideListings
+            .Where(l => l.Id == req.JobId && l.DriverId == driverId)
+            .Select(l => new { l.FromLat, l.FromLng, l.ToLat, l.ToLng })
+            .FirstOrDefaultAsync(ct);
+        if (ride is null) return false;
+
+        var seats = await db.CoRideBookings
+            .Where(b => b.ListingId == req.JobId &&
+                (b.Status == CoRideBookingStatus.DriverArriving || b.Status == CoRideBookingStatus.InRide))
+            .Select(b => new { b.Id, b.RiderId, b.Status })
+            .ToListAsync(ct);
+        foreach (var seat in seats)
+        {
+            var aboard = seat.Status == CoRideBookingStatus.InRide;
+            var metres = (int)LiveEta.RoadDistanceM(req.Lat, req.Lng,
+                (double)(aboard ? ride.ToLat : ride.FromLat), (double)(aboard ? ride.ToLng : ride.FromLng));
+            await realtime.PublishToUserAsync(seat.RiderId, "driver.location",
+                new DriverLocationEvent(seat.Id, req.Lat, req.Lng, req.Heading,
+                    LiveEta.Minutes(metres, req.Speed), metres, aboard ? "dropoff" : "pickup"), ct);
+        }
+        return true;
     }
 }
 

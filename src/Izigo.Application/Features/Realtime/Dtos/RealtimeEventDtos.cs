@@ -81,7 +81,10 @@ public record JobOfferedEvent(
     string Currency,
     string PaymentMethod,
     string? SubLabel,
-    string? EncodedPolyline
+    string? EncodedPolyline,
+    // DistanceKm and EtaMin above are to the pickup; these are the trip itself.
+    int? TripDistanceM = null,
+    int? TripDurationS = null
 );
 public record JobLocationInfo(string Label, double Lat, double Lng);
 public record JobCustomerInfo(string FirstName, double Rating);
@@ -99,7 +102,7 @@ public record KycStatusChangedEvent(string Status, string[] RejectedSteps);
 public record WalletBalanceChangedEvent(long Balance, long Delta, string TransactionId);
 
 // chat.message  → private-rider / private-driver (recipient's channel)
-public record ChatMessageEvent(string ConversationId, ChatMessageInfo Message);
+public record ChatMessageEvent(string ConversationId, ChatMessageInfo Message, string? TripId = null);
 public record ChatMessageInfo(
     string Id, string SenderId, string SenderRole,
     string Type, string? Body, string? MediaUrl, int? DurationS,

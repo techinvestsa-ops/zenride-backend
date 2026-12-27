@@ -531,7 +531,9 @@ public class DispatchJobProcessor(
             Currency:          trip.Currency,
             PaymentMethod:     trip.PaymentMethod.ToString().ToLower(),
             SubLabel:          null,
-            EncodedPolyline:   trip.EncodedPolyline
+            EncodedPolyline:   trip.EncodedPolyline,
+            TripDistanceM:     trip.DistanceM,
+            TripDurationS:     trip.DurationS
         );
 
         await realtime.PublishToDriverAsync(offer.DriverUserId, "job.offered", offerPayload, ct);
@@ -566,20 +568,9 @@ public class DispatchJobProcessor(
             if (pkg == null) return;
             await PackageTripSync.PublishStatusAsync(realtime, db, pkg, ct);
 
-            var fcmToken = await db.UserDevices
-                .Where(d => d.UserId == pkg.SenderId && d.FcmToken != null)
-                .OrderByDescending(d => d.UpdatedAt)
-                .Select(d => d.FcmToken!)
-                .FirstOrDefaultAsync(ct);
-            if (fcmToken != null)
-                await push.SendAsync(
-                    fcmToken,
-                    title:    "No courier available",
-                    body:     $"We couldn't find a courier for {pkg.TrackingId}. Open the app to try again.",
-                    type:     "package.no_courier",
-                    entityId: pkg.Id,
-                    deepLink: $"izigo://package/{pkg.Id}",
-                    ct:       ct);
+            await Notices.SendAsync(db, push, pkg.SenderId, "No courier available",
+                $"We couldn't find a courier for {pkg.TrackingId}. Open the app to try again.",
+                "package.no_courier", pkg.Id, $"izigo://package/{pkg.Id}", NotificationGroup.Trip, ct);
             return;
         }
 

@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -39,6 +40,7 @@ public class BroadcastJobProcessor(
 
             if (broadcast.Channel == "push")
             {
+                await Notices.KeepBroadcastAsync(db, broadcast, ct);
                 var cleanupDays = int.TryParse(config["Jobs:BroadcastCleanupDays"], out var cd) ? cd : 30;
                 var tokens = await ResolveTokensAsync(broadcast.Audience, broadcast.Market, db, ct, cleanupDays);
 

@@ -77,6 +77,9 @@ public class MarkPayoutPaidHandler(IApplicationDbContext db, IAuditService audit
             "Payout", cmd.PayoutId, reason: $"Marked paid, reference {cmd.Reference}",
             before: new { Status = "Processing" }, after: new { Status = "Succeeded", cmd.Reference },
             market: cmd.Market, ct: ct);
+        await Notices.KeepAsync(db, payout.DriverId, "Withdrawal paid",
+            $"{payout.NetAmount:N0} {payout.Currency} was sent to your account", "wallet.withdrawal_paid",
+            "izigo://driver/wallet", NotificationGroup.Payment, ct);
         await db.SaveChangesAsync(ct);
         return new(true, null);
     }
@@ -162,6 +165,10 @@ public class RejectPayoutHandler(IApplicationDbContext db, IAuditService audit)
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.PayoutReject,
             "Payout", cmd.PayoutId, cmd.Reason, before,
             new { Status = "Cancelled" }, market: cmd.Market, ct: ct);
+        if (wallet is not null)
+            await Notices.KeepAsync(db, payout.DriverId, "Withdrawal not sent",
+                $"{payout.GrossAmount:N0} {wallet.Currency} is back in your balance. {cmd.Reason}", "wallet.withdrawal_rejected",
+                "izigo://driver/wallet", NotificationGroup.Payment, ct);
         await db.SaveChangesAsync(ct);
         return new(true, null);
     }

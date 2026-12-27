@@ -45,6 +45,8 @@ public class CreateBroadcastHandler(IApplicationDbContext db, IAuditService audi
 
         if (cmd.ScheduledAt is null && cmd.Channel == "push")
         {
+            await Notices.KeepBroadcastAsync(db, broadcast, ct);
+
             // Send immediately — synchronous fan-out on the request thread for small audiences;
             // for large audiences consider also dispatching a background job.
             var tokens = await ResolveTokensAsync(cmd.Audience, cmd.Market, ct);

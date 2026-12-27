@@ -222,6 +222,25 @@ public class DriverOnboardingTests
     }
 
     [Fact]
+    public async Task SubmitOnboarding_ApprovedDriver_StaysApproved()
+    {
+        using var db = DbContextFactory.Create();
+        var driverId = Guid.NewGuid().ToString();
+        var dp = BuildDriverProfile(driverId);
+        dp.KycStatus = KycStatus.Approved;
+        db.DriverProfiles.Add(dp);
+        db.DriverOnboardings.Add(BuildFullOnboarding(dp.Id));
+        await db.SaveChangesAsync();
+
+        var handler = new SubmitOnboardingHandler(db, FakeServices.Realtime());
+        var act = () => handler.Handle(
+            new SubmitOnboardingCommand(driverId), CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*already approved*");
+        db.DriverProfiles.First(d => d.UserId == driverId).KycStatus.Should().Be(KycStatus.Approved);
+    }
+
+    [Fact]
     public async Task SubmitOnboarding_AllStepsComplete_SetsKycToInReview()
     {
         using var db = DbContextFactory.Create();

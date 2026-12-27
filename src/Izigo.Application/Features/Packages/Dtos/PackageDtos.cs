@@ -28,7 +28,8 @@ public record PackageDto(
     DateTime? StartedAt = null,
     string? Instructions = null,
     string? StartOtp = null,       // shown to the sender while the courier waits at pickup
-    string? DeliveryCode = null    // the sender passes it on to the recipient
+    string? DeliveryCode = null,   // the sender passes it on to the recipient
+    string? ProofCode = null       // the code the recipient gave, once delivered
 );
 
 public record PackageLocationDto(string Label, double Lat, double Lng);
@@ -58,7 +59,8 @@ public record PackageTrackDto(
     string RecipientName,
     DateTime? EstimatedDelivery,
     DateTime? PickedUpAt,
-    DateTime? DeliveredAt
+    DateTime? DeliveredAt,
+    DateTime? CreatedAt = null
 );
 
 // ── History item — GET /packages ──────────────────────────────────────────────

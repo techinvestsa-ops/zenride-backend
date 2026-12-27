@@ -33,6 +33,8 @@ public class Conversation : BaseEntity
     public Conversation() => Id = EntityId.ForConversation();
     public ConversationKind Kind { get; set; }
     public string? TripId { get; set; }
+    /// <summary>Set instead of <see cref="TripId"/> when the chat is about a co-ride seat.</summary>
+    public string? CoRideBookingId { get; set; }
     public string? SupportTicketId { get; set; }
     public bool IsClosed { get; set; }
     public DateTime? ClosedAt { get; set; }

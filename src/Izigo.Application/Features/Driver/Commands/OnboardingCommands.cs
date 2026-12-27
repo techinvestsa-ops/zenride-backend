@@ -285,10 +285,14 @@ public class SubmitOnboardingHandler(IApplicationDbContext db, IRealtimeService 
             throw new InvalidOperationException(
                 "CONFLICT: Application has already been submitted.");
 
+        var dp = await db.DriverProfiles.FirstOrDefaultAsync(d => d.UserId == cmd.DriverId, ct);
+        // Back to "in review" would take a working driver off the road.
+        if (dp?.KycStatus == KycStatus.Approved)
+            throw new InvalidOperationException("CONFLICT: You are already approved to drive.");
+
         onb.SubmittedAt = DateTime.UtcNow;
         onb.ApplicationRejectionReason = null;
 
-        var dp = await db.DriverProfiles.FirstOrDefaultAsync(d => d.UserId == cmd.DriverId, ct);
         if (dp != null)
             dp.KycStatus = KycStatus.InReview;
 

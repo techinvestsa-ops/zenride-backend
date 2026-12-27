@@ -683,6 +683,9 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("ClosedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("CoRideBookingId")
+                        .HasColumnType("nvarchar(450)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -702,6 +705,10 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .HasColumnType("datetime2");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CoRideBookingId")
+                        .IsUnique()
+                        .HasFilter("[CoRideBookingId] IS NOT NULL");
 
                     b.HasIndex("TripId")
                         .IsUnique()
