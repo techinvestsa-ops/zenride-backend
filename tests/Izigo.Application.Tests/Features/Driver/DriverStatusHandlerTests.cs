@@ -67,7 +67,7 @@ public class DriverStatusHandlerTests
     {
         using var db = DbContextFactory.Create();
         var userId = Guid.NewGuid().ToString();
-        db.DriverProfiles.Add(BuildProfile(userId, pendingCash: 10_000));
+        db.DriverProfiles.Add(BuildProfile(userId, pendingCash: 150_000));
         await db.SaveChangesAsync();
 
         var handler = new SetDriverStatusHandler(db, FakeServices.Realtime());

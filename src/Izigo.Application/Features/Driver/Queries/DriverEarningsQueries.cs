@@ -37,7 +37,7 @@ public class GetEarningsHandler(IApplicationDbContext db)
             TotalOnlineMinutes: (dp?.OnlineSecondsToday ?? 0) / 60,
             CashEarnings:       trips.Where(t => t.PaymentMethod == PaymentMethod.Cash).Sum(t => t.DriverEarnings),
             WalletEarnings:     trips.Where(t => t.PaymentMethod != PaymentMethod.Cash).Sum(t => t.DriverEarnings),
-            Currency:           "XOF",
+            Currency:           await MarketMoney.CurrencyAsync(db, ct),
             Period:             req.Period);
     }
 }
@@ -178,12 +178,12 @@ public class GetCashSettlementHandler(IApplicationDbContext db)
     public async Task<CashSettlementDto> Handle(GetCashSettlementQuery req, CancellationToken ct)
     {
         var wallet = await DriverWalletQueryHelper.GetOrCreateDriverAsync(req.DriverId, db, ct);
-        const long Cap = 10_000;
+        var cap = await MarketMoney.CashCapAsync(db, ct);
 
         return new CashSettlementDto(
             Outstanding: wallet.PendingCashSettlement,
-            Cap:         Cap,
-            IsBlocked:   wallet.PendingCashSettlement >= Cap,
+            Cap:         cap,
+            IsBlocked:   wallet.PendingCashSettlement >= cap,
             Currency:    wallet.Currency,
             PendingConfirmation: await CashSettlementClaims.PendingAsync(db, wallet.Id, ct));
     }
@@ -198,7 +198,7 @@ internal static class DriverWalletQueryHelper
     {
         var w = await db.DriverWallets.FirstOrDefaultAsync(w => w.DriverId == driverId, ct);
         if (w != null) return w;
-        w = new Domain.Entities.DriverWallet { DriverId = driverId };
+        w = new Domain.Entities.DriverWallet { DriverId = driverId, Currency = await MarketMoney.CurrencyAsync(db, ct) };
         db.DriverWallets.Add(w);
         await db.SaveChangesAsync(ct);
         return w;

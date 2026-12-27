@@ -11,11 +11,11 @@ public class Wallet : BaseEntity
     public long Balance { get; set; }
     public long PendingIn { get; set; }
     public long PendingOut { get; set; }
-    public string Currency { get; set; } = "XOF";
+    public string Currency { get; set; } = "GNF";
     public bool IsLocked { get; set; }
     public string? LockReason { get; set; }
-    public long MinTopup { get; set; } = 500;
-    public long MaxBalance { get; set; } = 1_000_000;
+    public long MinTopup { get; set; } = 5_000;
+    public long MaxBalance { get; set; } = 15_000_000;
 
     public ICollection<WalletTransaction> Transactions { get; set; } = [];
 }
@@ -43,9 +43,9 @@ public class DriverWallet : BaseEntity
     public long AvailableBalance { get; set; }
     public long PendingCashSettlement { get; set; }
     public long AdjustmentsTotal { get; set; }
-    public string Currency { get; set; } = "XOF";
+    public string Currency { get; set; } = "GNF";
     public bool InstantWithdrawalEnabled { get; set; }
-    public long MinWithdrawal { get; set; } = 1000;
+    public long MinWithdrawal { get; set; } = 10_000;
     public long WithdrawalFee { get; set; }
     public bool IsLocked { get; set; }
     public string? LockReason { get; set; }
@@ -87,7 +87,7 @@ public class Payment : BaseEntity
     public string Purpose { get; set; } = string.Empty;
     public string? ReferenceId { get; set; }
     public long Amount { get; set; }
-    public string Currency { get; set; } = "XOF";
+    public string Currency { get; set; } = "GNF";
     public PaymentMethod Method { get; set; }
     public PaymentStatus Status { get; set; } = PaymentStatus.Pending;
     public string? Gateway { get; set; }
@@ -132,7 +132,7 @@ public class Payout : BaseEntity
     public string? ApprovedBy { get; set; }
     public DateTime? ApprovedAt { get; set; }
     public string? RejectionReason { get; set; }
-    public string Currency { get; set; } = "XOF";
+    public string Currency { get; set; } = "GNF";
     public string Market { get; set; } = string.Empty;
 
     public ICollection<PayoutAttempt> Attempts { get; set; } = [];
@@ -175,7 +175,7 @@ public class CommissionConfig : BaseEntity
     public decimal CommissionRate { get; set; } = 0.20m;
     public decimal BonusRate { get; set; } = 0.035m;
     public string BonusLabel { get; set; } = "ChopMonie Bonus";
-    public long CashSettlementCap { get; set; } = 10_000;
+    public long CashSettlementCap { get; set; } = 150_000;
     public string VerticalOverridesJson { get; set; } = "{}";
     public int Version { get; set; } = 1;
     public DateTime EffectiveFrom { get; set; } = DateTime.UtcNow;

@@ -2,22 +2,26 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Izigo.Application.Common.Exceptions;
 using Izigo.Application.Common.Interfaces;
+using Izigo.Domain.Enums;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Izigo.Infrastructure.Services;
 
 /// <summary>
 /// Routes payments to CinetPay (mobile money + card) or Wave based on method.
-/// When credentials are absent the service logs a warning and returns stub responses
-/// so the rest of the flow (DB records, idempotency, webhook handling) still works in dev.
+/// When credentials are absent, development gets stub responses so the rest of the flow
+/// still works; anywhere else the payment is refused rather than faked.
 /// Swap-ready: the interface is kept minimal so an alternative gateway can replace this
 /// class without touching any handler.
 /// </summary>
 public class PaymentGatewayService(
     IHttpClientFactory http,
     IConfiguration config,
+    IHostEnvironment env,
     ILogger<PaymentGatewayService> logger) : IPaymentGateway
 {
     private static readonly JsonSerializerOptions _opts =
@@ -50,7 +54,7 @@ public class PaymentGatewayService(
         {
             "wave"      => VerifyWaveSignature(rawPayload, signature),
             "cinetpay"  => VerifyCinetPaySignature(rawPayload, signature),
-            _           => true   // unknown gateway — accept and let handler decide
+            _           => false
         };
     }
 
@@ -69,6 +73,7 @@ public class PaymentGatewayService(
 
         if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(siteId))
         {
+            RefuseUnlessDevelopment("CinetPay");
             logger.LogWarning(
                 "[Payment:DEV] CinetPay not configured — stub response for paymentId={Id} method={Method}",
                 paymentId, method);
@@ -91,7 +96,7 @@ public class PaymentGatewayService(
             transaction_id = paymentId,
             amount,
             currency,
-            description    = "Izigo payment",
+            description    = "ZenRide payment",
             return_url     = returnUrl,
             notify_url     = notifyUrl,
             channels,
@@ -116,7 +121,7 @@ public class PaymentGatewayService(
                 var msg = doc.RootElement.TryGetProperty("message", out var m)
                     ? m.GetString() : "Unknown error";
                 logger.LogError("[CinetPay] initiation failed: {Code} {Msg}", code, msg);
-                throw new InvalidOperationException($"Payment gateway error: {msg}");
+                throw new PaymentUnavailableException($"Payment gateway error: {msg}");
             }
 
             var data       = doc.RootElement.GetProperty("data");
@@ -127,39 +132,62 @@ public class PaymentGatewayService(
                 : new PaymentInitResult(paymentId, "processing", null, null,
                     DeepLink: paymentUrl, false);
         }
-        catch (Exception ex) when (ex is not InvalidOperationException)
+        catch (Exception ex) when (ex is not (PaymentUnavailableException or OperationCanceledException))
         {
             logger.LogError(ex, "[CinetPay] HTTP error for paymentId={Id}", paymentId);
-            throw new InvalidOperationException("Payment gateway unreachable. Please try again.");
+            throw new PaymentUnavailableException("Payment gateway unreachable. Please try again.");
         }
     }
 
-    // CinetPay webhook verification: the gateway sends cpm_site_id in the payload.
-    // We verify it matches our configured site ID — no HMAC on v2 webhooks.
-    private bool VerifyCinetPaySignature(string rawPayload, string? _)
+    // Nothing in a CinetPay notification proves who sent it (cpm_site_id is not a
+    // secret), so it is accepted only as a prompt to ask CinetPay for the status.
+    private bool VerifyCinetPaySignature(string rawPayload, string? _) =>
+        !string.IsNullOrWhiteSpace(rawPayload);
+
+    public async Task<GatewayCheckResult> CheckCinetPayAsync(string paymentId, CancellationToken ct = default)
     {
+        var apiKey = config["PaymentGateway:CinetPay:ApiKey"];
         var siteId = config["PaymentGateway:CinetPay:SiteId"];
-        if (string.IsNullOrWhiteSpace(siteId))
-        {
-            logger.LogWarning("[Payment:DEV] CinetPay site_id not configured — accepting webhook");
-            return true;
-        }
+        if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(siteId))
+            throw new PaymentUnavailableException("CinetPay is not configured.");
 
         try
         {
-            using var doc = JsonDocument.Parse(rawPayload);
-            var incoming  = doc.RootElement.TryGetProperty("cpm_site_id", out var id)
-                            ? id.GetString() : null;
-            var ok        = incoming == siteId;
-            if (!ok)
-                logger.LogWarning("[CinetPay] site_id mismatch: got={Got} expected={Expected}",
-                    incoming, siteId);
-            return ok;
+            var response = await http.CreateClient("payment").PostAsJsonAsync(
+                "https://api-checkout.cinetpay.com/v2/payment/check",
+                new { apikey = apiKey, site_id = siteId, transaction_id = paymentId }, _opts, ct);
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+
+            var code   = Text(doc.RootElement, "code");
+            var data   = doc.RootElement.TryGetProperty("data", out var d) ? d : default;
+            var status = Text(data, "status")?.ToUpperInvariant() ?? $"CODE_{code}";
+            var outcome = status switch
+            {
+                "ACCEPTED" when code == "00" => PaymentStatus.Succeeded,
+                "REFUSED" or "CANCELLED" or "CANCELED" => PaymentStatus.Failed,
+                _ => PaymentStatus.Processing,
+            };
+            long? amount = decimal.TryParse(Text(data, "amount"), System.Globalization.NumberStyles.Number,
+                System.Globalization.CultureInfo.InvariantCulture, out var a) ? (long)a : null;
+            return new GatewayCheckResult(outcome, status, amount);
         }
-        catch
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !ct.IsCancellationRequested)
         {
-            return false;
+            logger.LogError(ex, "[CinetPay] status check failed for paymentId={Id}", paymentId);
+            throw new PaymentUnavailableException("Payment gateway unreachable. Please try again.", ex);
         }
+    }
+
+    private static string? Text(JsonElement el, string name) =>
+        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v)
+            ? v.ValueKind == JsonValueKind.String ? v.GetString() : v.GetRawText()
+            : null;
+
+    private void RefuseUnlessDevelopment(string gateway)
+    {
+        if (env.IsDevelopment()) return;
+        logger.LogError("[Payment] {Gateway} has no credentials; payment refused", gateway);
+        throw new PaymentUnavailableException("This payment method is not available right now. Please choose another.");
     }
 
     // ── Wave ─────────────────────────────────────────────────────────────────
@@ -177,6 +205,7 @@ public class PaymentGatewayService(
 
         if (string.IsNullOrWhiteSpace(apiKey))
         {
+            RefuseUnlessDevelopment("Wave");
             logger.LogWarning(
                 "[Payment:DEV] Wave not configured — stub response for paymentId={Id}", paymentId);
             return new PaymentInitResult(paymentId, "processing",
@@ -210,7 +239,7 @@ public class PaymentGatewayService(
             {
                 logger.LogError("[Wave] initiation failed: {Status} {Raw}",
                     (int)response.StatusCode, raw);
-                throw new InvalidOperationException("Wave payment gateway error. Please try again.");
+                throw new PaymentUnavailableException("Wave payment gateway error. Please try again.");
             }
 
             using var doc       = JsonDocument.Parse(raw);
@@ -220,37 +249,43 @@ public class PaymentGatewayService(
             return new PaymentInitResult(paymentId, "processing",
                 null, null, DeepLink: launchUrl, false);
         }
-        catch (Exception ex) when (ex is not InvalidOperationException)
+        catch (Exception ex) when (ex is not (PaymentUnavailableException or OperationCanceledException))
         {
             logger.LogError(ex, "[Wave] HTTP error for paymentId={Id}", paymentId);
-            throw new InvalidOperationException("Payment gateway unreachable. Please try again.");
+            throw new PaymentUnavailableException("Payment gateway unreachable. Please try again.");
         }
     }
 
-    // Wave webhook verification: X-Wave-Signature = "sha256=HMAC-SHA256(payload, secret)"
+    // Wave-Signature: t=<unix>,v1=<hex>[,v1=<hex>…] where v1 = HMAC-SHA256(secret, t + raw body).
+    // Several v1 values appear while a secret is being rotated. https://docs.wave.com/webhook
     private bool VerifyWaveSignature(string rawPayload, string? signature)
     {
         var secret = config["PaymentGateway:Wave:WebhookSecret"];
         if (string.IsNullOrWhiteSpace(secret))
         {
-            logger.LogWarning("[Payment:DEV] Wave webhook secret not configured — accepting webhook");
-            return true;
+            logger.LogError("[Wave] PaymentGateway:Wave:WebhookSecret is not set: webhook refused");
+            return false;
         }
 
         if (string.IsNullOrWhiteSpace(signature))
             return false;
 
-        // Strip "sha256=" prefix if present
-        var sigBody = signature.StartsWith("sha256=", StringComparison.OrdinalIgnoreCase)
-            ? signature[7..] : signature;
+        var parts = signature.Split(',', StringSplitOptions.TrimEntries)
+            .Select(p => p.Split('=', 2))
+            .Where(p => p.Length == 2)
+            .ToList();
+        var timestamp = parts.FirstOrDefault(p => p[0] == "t")?[1];
+        if (!long.TryParse(timestamp, out var sentAt) ||
+            Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - sentAt) > 300)
+        {
+            logger.LogWarning("[Wave] signature timestamp missing or too old");
+            return false;
+        }
 
-        var key      = Encoding.UTF8.GetBytes(secret);
-        var payload  = Encoding.UTF8.GetBytes(rawPayload);
-        var expected = Convert.ToHexString(HMACSHA256.HashData(key, payload)).ToLower();
-
-        var ok = CryptographicOperations.FixedTimeEquals(
-            Encoding.UTF8.GetBytes(sigBody.ToLower()),
-            Encoding.UTF8.GetBytes(expected));
+        var expected = Encoding.UTF8.GetBytes(Convert.ToHexString(HMACSHA256.HashData(
+            Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(timestamp + rawPayload))).ToLowerInvariant());
+        var ok = parts.Where(p => p[0] == "v1").Any(p =>
+            CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(p[1].ToLowerInvariant()), expected));
 
         if (!ok)
             logger.LogWarning("[Wave] signature mismatch");

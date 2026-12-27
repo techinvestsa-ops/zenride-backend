@@ -59,13 +59,29 @@ public class DispatchJobProcessor(
         try
         {
             var job = await db.BackgroundJobs.FirstOrDefaultAsync(j => j.Id == jobId, ct);
-            if (job is null || job.Status != "queued") return;
+            // "running" is a round cut short by a restart; Hangfire runs it again,
+            // and skipping it left the rider searching forever.
+            if (job is null || job.Status is not ("queued" or "running")) return;
 
             job.Status = "running";
             await db.SaveChangesAsync(ct);
 
             var tripId = job.Type["dispatch:".Length..];
-            await DispatchTripAsync(tripId, job, ct);
+            try
+            {
+                await DispatchTripAsync(tripId, job, ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // A trip in the round was cancelled or claimed while it was being
+                // matched. Nothing was saved or sent; run the round again.
+                logger.LogInformation("[Dispatch] round for trip={TripId} overtaken by another change; retrying", tripId);
+                db.ChangeTracker.Clear();
+                await RequeueAsync(tripId, TimeSpan.Zero, ct);
+                await db.BackgroundJobs.Where(j => j.Id == jobId).ExecuteUpdateAsync(s => s
+                    .SetProperty(j => j.Status, "completed")
+                    .SetProperty(j => j.CompletedAt, DateTime.UtcNow), ct);
+            }
         }
         finally
         {
@@ -93,7 +109,14 @@ public class DispatchJobProcessor(
                 OccurredAt = DateTime.UtcNow,
                 Actor      = "system"
             });
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return;   // accepted, declined or cancelled at the last moment
+            }
 
             if (expiredDriverId != null)
                 await realtime.PublishToDriverAsync(expiredDriverId, "job.offer_revoked",

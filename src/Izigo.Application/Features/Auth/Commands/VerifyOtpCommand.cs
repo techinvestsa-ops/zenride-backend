@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Auth.Dtos;
 using Izigo.Application.Features.Auth.Helpers;
@@ -61,7 +62,7 @@ public class VerifyOtpHandler(
                 Language = "fr"
             };
             db.Users.Add(user);
-            db.Wallets.Add(new Wallet { UserId = user.Id, Currency = "XOF" });
+            db.Wallets.Add(new Wallet { UserId = user.Id, Currency = await MarketMoney.CurrencyAsync(db, ct) });
 
             if (role == UserRole.Driver)
             {
@@ -72,7 +73,7 @@ public class VerifyOtpHandler(
                 };
                 db.DriverProfiles.Add(profile);
                 db.DriverOnboardings.Add(new DriverOnboarding { DriverId = profile.Id });
-                db.DriverWallets.Add(new DriverWallet { DriverId = user.Id });
+                db.DriverWallets.Add(new DriverWallet { DriverId = user.Id, Currency = await MarketMoney.CurrencyAsync(db, ct) });
             }
 
             await db.SaveChangesAsync(ct);

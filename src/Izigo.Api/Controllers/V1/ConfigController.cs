@@ -13,10 +13,10 @@ public class ConfigController(ICurrentUserService currentUser) : BaseController
 
     [AllowAnonymous]
     [HttpGet("config")]
-    public async Task<IActionResult> GetConfig(CancellationToken ct)
+    public async Task<IActionResult> GetConfig([FromQuery] string? app, CancellationToken ct)
     {
         var market = currentUser.Market ?? "ci";
-        var result = await Mediator.Send(new GetConfigQuery(market), ct);
+        var result = await Mediator.Send(new GetConfigQuery(market, app), ct);
         return Ok(result);
     }
 
@@ -29,13 +29,14 @@ public class ConfigController(ICurrentUserService currentUser) : BaseController
     public async Task<IActionResult> VersionCheck(
         [FromQuery] string platform,
         [FromQuery] string version,
+        [FromQuery] string? app,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(platform) || string.IsNullOrWhiteSpace(version))
             return Unprocessable("VALIDATION_ERROR", "platform and version query params are required.");
 
         var market = currentUser.Market ?? "ci";
-        var result = await Mediator.Send(new GetVersionCheckQuery(platform, version, market), ct);
+        var result = await Mediator.Send(new GetVersionCheckQuery(platform, version, market, app), ct);
         return Ok(result);
     }
 

@@ -41,6 +41,10 @@ public sealed class FcmPushService(
 
         var channelId = ChannelIdFor(type);
 
+        // Trip news ("your driver is here") is useless late, and phones hold back
+        // normal-priority pushes while asleep. Only announcements can wait.
+        var urgent = highPriority || channelId != "promos";
+
         var message = new
         {
             message = new
@@ -56,15 +60,20 @@ public sealed class FcmPushService(
                 },
                 android = new
                 {
-                    priority     = highPriority ? "high" : "normal",
-                    notification = new { channel_id = channelId, sound = highPriority ? "offer" : "default" }
+                    priority     = urgent ? "high" : "normal",
+                    notification = new { channel_id = channelId, sound = highPriority ? "ride_alert" : "default" }
                 },
                 apns = new
                 {
                     headers = new Dictionary<string, string>
                     {
-                        ["apns-priority"]   = highPriority ? "10" : "5",
+                        ["apns-priority"]   = urgent ? "10" : "5",
                         ["apns-push-type"]  = "alert",
+                    },
+                    // Without aps.sound an iPhone shows the alert silently.
+                    payload = new
+                    {
+                        aps = new { sound = highPriority ? "ride_alert.wav" : "default" }
                     }
                 }
             }

@@ -117,54 +117,47 @@ public static class ServiceExtensions
     }
 
     /// <summary>
-    /// Rate limiting policies:
-    /// - "otp"              5 requests / 10 min per IP (anti-brute-force for OTP endpoints)
-    /// - "check_avail"      10 requests / 1 min per IP (anti-enumeration for availability check)
-    /// - "global"           120 requests / 1 min per IP (general guard)
+    /// Rate limits. Signed-in calls count per account, anonymous ones per IP address.
+    /// Mobile networks put many customers behind one IP, so the anonymous limits
+    /// leave room for that; the per-phone OTP cap (Otp:MaxPerHour) is the strict one.
+    /// - "otp"          20 / 10 min  sending a code (each one is an SMS we pay for)
+    /// - "auth"         60 / 10 min  guessing a code or password
+    /// - "check_avail"  20 / 1 min   availability checks
+    /// - everything     300 / 1 min
     /// </summary>
     public static IServiceCollection AddApiRateLimiting(this IServiceCollection services)
     {
         services.AddRateLimiter(opts =>
         {
             opts.RejectionStatusCode = 429;
-
-            opts.AddFixedWindowLimiter("otp", o =>
+            opts.OnRejected = async (ctx, ct) =>
             {
-                o.Window = TimeSpan.FromMinutes(10);
-                o.PermitLimit = 5;
-                o.QueueLimit = 0;
-                o.AutoReplenishment = true;
-            });
+                ctx.HttpContext.Response.ContentType = "application/json";
+                await ctx.HttpContext.Response.WriteAsync(
+                    """{"success":false,"error":{"code":"RATE_LIMITED","message":"Too many requests. Please wait a moment and try again."}}""", ct);
+            };
 
-            opts.AddFixedWindowLimiter("check_avail", o =>
-            {
-                o.Window = TimeSpan.FromMinutes(1);
-                o.PermitLimit = 10;
-                o.QueueLimit = 0;
-                o.AutoReplenishment = true;
-            });
-
-            opts.AddFixedWindowLimiter("global", o =>
-            {
-                o.Window = TimeSpan.FromMinutes(1);
-                o.PermitLimit = 120;
-                o.QueueLimit = 0;
-                o.AutoReplenishment = true;
-            });
+            opts.AddPolicy("otp",         ctx => PerIp(ctx, 20, TimeSpan.FromMinutes(10)));
+            opts.AddPolicy("auth",        ctx => PerIp(ctx, 60, TimeSpan.FromMinutes(10)));
+            opts.AddPolicy("check_avail", ctx => PerIp(ctx, 20, TimeSpan.FromMinutes(1)));
 
             opts.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
-                RateLimitPartition.GetFixedWindowLimiter(
-                    ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                    _ => new FixedWindowRateLimiterOptions
-                    {
-                        Window = TimeSpan.FromMinutes(1),
-                        PermitLimit = 120,
-                        QueueLimit = 0,
-                        AutoReplenishment = true
-                    }));
+            {
+                var user = ctx.User.Identity?.IsAuthenticated == true ? ctx.User.FindFirst("sub")?.Value : null;
+                return user is null ? PerIp(ctx, 300, TimeSpan.FromMinutes(1)) : Window($"user:{user}", 300, TimeSpan.FromMinutes(1));
+            });
         });
 
         return services;
+
+        static RateLimitPartition<string> PerIp(HttpContext ctx, int permits, TimeSpan window) =>
+            Window($"ip:{ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"}", permits, window);
+
+        static RateLimitPartition<string> Window(string key, int permits, TimeSpan window) =>
+            RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+            {
+                Window = window, PermitLimit = permits, QueueLimit = 0, AutoReplenishment = true,
+            });
     }
 
     public static IServiceCollection AddHangfire(this IServiceCollection services, IConfiguration config)
@@ -240,7 +233,12 @@ public static class ServiceExtensions
         services.AddScoped<DispatchJobProcessor>();
         services.AddScoped<LocationPointCleanupJob>();
         services.AddHttpClient("fcm");
-        services.AddHttpClient("payment");
+        // CinetPay rejects requests without a User-Agent (its error 1010).
+        services.AddHttpClient("payment", c =>
+        {
+            c.DefaultRequestHeaders.UserAgent.ParseAdd("Izigo-API/1.0");
+            c.Timeout = TimeSpan.FromSeconds(30);
+        });
         services.AddHttpClient("maps");
         services.AddHttpClient("sms");
         return services;

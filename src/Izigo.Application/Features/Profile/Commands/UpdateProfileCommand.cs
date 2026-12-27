@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Profile.Dtos;
 using Izigo.Application.Features.Profile.Queries;
@@ -71,6 +72,6 @@ public class UpdateProfileHandler(IApplicationDbContext db) : IRequestHandler<Up
             .Select(w => new { w.Balance, w.Currency })
             .FirstOrDefaultAsync(ct);
 
-        return GetProfileHandler.Map(user, wallet?.Balance ?? 0, wallet?.Currency ?? "XOF");
+        return GetProfileHandler.Map(user, wallet?.Balance ?? 0, wallet?.Currency ?? MarketMoney.DefaultCurrency);
     }
 }

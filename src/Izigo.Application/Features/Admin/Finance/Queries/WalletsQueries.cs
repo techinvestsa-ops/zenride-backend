@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Domain.Enums;
@@ -125,7 +126,8 @@ public class GetWalletTotalsHandler(IApplicationDbContext db)
         // net_platform_position: rider deposits minus cash owed by drivers
         var netPosition = riderFloat - cashHeld;
 
-        return new WalletTotalsDto(riderFloat, driverFloat, cashHeld, netPosition, "XOF");
+        return new WalletTotalsDto(riderFloat, driverFloat, cashHeld, netPosition,
+            await MarketMoney.CurrencyAsync(db, ct));
     }
 }
 

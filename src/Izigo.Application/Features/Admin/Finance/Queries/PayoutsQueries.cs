@@ -172,10 +172,7 @@ public class GetCashSettlementHandler(IApplicationDbContext db)
 {
     public async Task<object> Handle(GetCashSettlementQuery req, CancellationToken ct)
     {
-        var cap = await db.CommissionConfigs
-            .Where(c => c.Market == req.Market)
-            .Select(c => (long?)c.CashSettlementCap)
-            .FirstOrDefaultAsync(ct) ?? 10_000L;
+        var cap = await MarketMoney.CashCapAsync(db, ct, req.Market);
 
         var wallets = await db.DriverWallets
             .Where(w => w.PendingCashSettlement > 0)

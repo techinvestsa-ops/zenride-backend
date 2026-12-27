@@ -53,8 +53,7 @@ public class CreateRideHandler(IApplicationDbContext db, IIdempotencyService ide
         if (!Enum.TryParse<ServiceClass>(req.ClassCode.Replace("_", ""), true, out var serviceClass))
             throw new ArgumentException("VALIDATION_ERROR: Invalid class_code.");
 
-        if (!Enum.TryParse<PaymentMethod>(req.PaymentMethod.Replace("_", ""), true, out var paymentMethod))
-            throw new ArgumentException("VALIDATION_ERROR: Invalid payment_method.");
+        var paymentMethod = TripPayments.Parse(req.PaymentMethod);
 
         var quote = await db.Quotes
             .FirstOrDefaultAsync(q => q.Id == req.QuoteId && q.RiderId == cmd.RiderId, ct)
@@ -92,11 +91,14 @@ public class CreateRideHandler(IApplicationDbContext db, IIdempotencyService ide
             !await db.FeatureFlags.AnyAsync(f => f.Key == ScheduledRides.FlagKey && f.Market == TripMarket && f.Enabled, ct))
             throw new InvalidOperationException("CONFLICT: Booking rides for later is not available yet.");
 
+        if (scheduledAt is null && req.ForSomeoneElse is null)
+            await ReplaceUnansweredRideAsync(cmd.RiderId, ct);
+
         // Mark quote used
         quote.IsUsed = true;
 
         // Generate a 4-digit start OTP
-        var startOtp = Random.Shared.Next(1000, 9999).ToString();
+        var startOtp = System.Security.Cryptography.RandomNumberGenerator.GetInt32(1000, 10000).ToString();
 
         var trip = new Trip
         {
@@ -169,6 +171,41 @@ public class CreateRideHandler(IApplicationDbContext db, IIdempotencyService ide
         return result;
     }
 
+    /// <summary>
+    /// One live ride per rider. Booking again (the app does, to widen a search)
+    /// closes the request nobody has taken; otherwise both keep searching and
+    /// two drivers can turn up.
+    /// </summary>
+    private async Task ReplaceUnansweredRideAsync(string riderId, CancellationToken ct)
+    {
+        var live = await db.Trips
+            .Where(t => t.RiderId == riderId && t.Vertical == Vertical.Ride && t.ForSomeoneElseName == null &&
+                        t.JobState != JobState.Completed && t.JobState != JobState.CancelledByRider &&
+                        t.JobState != JobState.CancelledByDriver && t.JobState != JobState.Expired)
+            .ToListAsync(ct);
+        live = live.Where(t => !RideProjector.IsTerminal(t.JobState)).ToList();
+
+        if (live.Any(t => t.JobState is JobState.Accepted or JobState.EnRouteToPickup or JobState.ArrivedAtPickup
+                                     or JobState.PickedUp or JobState.EnRouteToDropoff or JobState.ArrivedAtDropoff))
+            throw new InvalidOperationException("CONFLICT: You already have a ride in progress.");
+
+        var now = DateTime.UtcNow;
+        foreach (var old in live.Where(t => t.JobState is JobState.Broadcasting or JobState.Offered))
+        {
+            // A ride booked for later is still waiting for its time, not searching.
+            if (old.ScheduledAt is { } at && at - ScheduledRides.Lead > now) continue;
+
+            old.JobState = JobState.CancelledByRider;
+            old.CancellationReasonCode = "booked_again";
+            old.CancelledAt = now;
+            db.TripStateHistories.Add(new TripStateHistory
+            {
+                TripId = old.Id, State = JobState.CancelledByRider,
+                OccurredAt = now, Actor = "system", ActorId = riderId,
+            });
+        }
+    }
+
     private static string ToClassCode(ServiceClass sc) => sc switch
     {
         ServiceClass.ZenCar      => "zen_car",
@@ -198,6 +235,11 @@ public class CancelRideHandler(IApplicationDbContext db, IRealtimeService realti
         if (RideProjector.IsTerminal(trip.JobState))
             throw new InvalidOperationException("CONFLICT: Ride is already in a terminal state.");
 
+        // Once on board the fare is owed; cancelling here would make the trip free.
+        if (trip.JobState is JobState.PickedUp or JobState.EnRouteToDropoff or JobState.ArrivedAtDropoff)
+            throw new InvalidOperationException(
+                "CONFLICT: The trip has started and can no longer be cancelled. Change the destination instead, or contact support.");
+
         // Cancellation fee applies once driver has arrived at pickup
         var charged = trip.JobState == JobState.ArrivedAtPickup;
         long fee = 0;
@@ -211,7 +253,15 @@ public class CancelRideHandler(IApplicationDbContext db, IRealtimeService realti
                 .OrderByDescending(r => r.Version)
                 .FirstOrDefaultAsync(ct);
 
-            fee = rule?.CancellationFee ?? 500;   // fallback 500 XOF if no rule seeded
+            fee = rule?.CancellationFee ?? 2_000;   // GNF, if no rule is seeded
+
+            // Taken from the wallet when it covers the fee. Otherwise it stays on
+            // the trip for ops, and the rider is not told they were charged.
+            var wallet = await db.Wallets.FirstOrDefaultAsync(w => w.UserId == req.RiderId, ct);
+            charged = fee > 0 && wallet is { IsLocked: false } && wallet.Balance >= fee;
+            if (charged)
+                await RiderWalletPayments.DebitAsync(
+                    db, req.RiderId, fee, "Cancellation fee", trip.Code, trip.Id, ct);
         }
 
         trip.JobState = JobState.CancelledByRider;
@@ -369,9 +419,7 @@ public class ChangePaymentMethodHandler(IApplicationDbContext db)
 {
     public async Task Handle(ChangePaymentMethodCommand req, CancellationToken ct)
     {
-        if (!Enum.TryParse<PaymentMethod>(
-                req.PaymentMethod.Replace("_", ""), true, out var method))
-            throw new ArgumentException("VALIDATION_ERROR: Invalid payment method.");
+        var method = TripPayments.Parse(req.PaymentMethod);
 
         var trip = await db.Trips
             .FirstOrDefaultAsync(t => t.Id == req.TripId && t.RiderId == req.RiderId, ct)
@@ -379,6 +427,10 @@ public class ChangePaymentMethodHandler(IApplicationDbContext db)
 
         if (trip.FareIsFinal)
             throw new InvalidOperationException("CONFLICT: Fare has already been captured.");
+
+        if (method == PaymentMethod.Wallet)
+            await RiderWalletPayments.EnsureCanPayAsync(db, req.RiderId,
+                trip.FareGross + trip.FareWaiting + trip.FareServiceFee - trip.FareDiscount, ct);
 
         trip.PaymentMethod = method;
         await db.SaveChangesAsync(ct);

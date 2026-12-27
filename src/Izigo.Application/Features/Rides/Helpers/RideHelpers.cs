@@ -21,7 +21,7 @@ public static class RideProjector
         JobState.ArrivedAtPickup    => "driver_arrived",
 
         JobState.PickedUp or
-        JobState.EnRouteToDropoff or
+        JobState.EnRouteToDropoff   => "in_progress",
         JobState.ArrivedAtDropoff   => "arrived_at_dropoff",
 
         JobState.Completed          => "completed",
@@ -51,22 +51,16 @@ public static class RideProjector
 /// <summary>Generates the human-readable ride codes shown on receipts and in support.</summary>
 public static class TripCode
 {
-    private static int _counter;
-    private static readonly Lock Lock = new();
+    // No 0/O, 1/I/L: these are read out loud to support. Random rather than a
+    // counter, which restarted at 1 with the server and reused old codes.
+    private const string Alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 
-    public static string GenerateRide()
-    {
-        int n;
-        lock (Lock) { n = (++_counter % 9999) + 1; }
-        return $"ZR-{n:D4}";
-    }
+    public static string GenerateRide() => $"ZR-{Random6()}";
 
-    public static string GenerateDelivery()
-    {
-        int n;
-        lock (Lock) { n = (++_counter % 9999) + 1; }
-        return $"ZD-{n:D4}-{Random.Shared.Next(1000, 9999)}";
-    }
+    public static string GenerateDelivery() => $"ZD-{Random6()}";
+
+    private static string Random6() =>
+        System.Security.Cryptography.RandomNumberGenerator.GetString(Alphabet, 6);
 }
 
 /// <summary>Masks phone numbers for display: "+2250700000042" → "+225 07 •• •• 42"</summary>

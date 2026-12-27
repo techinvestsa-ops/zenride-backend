@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Domain.Entities;
 using Izigo.Domain.Enums;
@@ -118,7 +119,7 @@ public record EstimateBroadcastCommand(string Audience, string Channel, string M
 public class EstimateBroadcastHandler(IApplicationDbContext db)
     : IRequestHandler<EstimateBroadcastCommand, BroadcastResult>
 {
-    private const long SmsCostPerDevice = 15; // XOF per SMS
+    private const long SmsCostPerDevice = 225; // GNF per SMS, a rough estimate
 
     public async Task<BroadcastResult> Handle(EstimateBroadcastCommand cmd, CancellationToken ct)
     {
@@ -162,7 +163,7 @@ public class EstimateBroadcastHandler(IApplicationDbContext db)
             channel       = cmd.Channel,
             device_count  = deviceCount,
             estimated_cost = estimatedCost,
-            currency      = "XOF"
+            currency      = await MarketMoney.CurrencyAsync(db, ct, cmd.Market)
         });
     }
 }

@@ -27,6 +27,8 @@ public class SetDriverStatusHandler(IApplicationDbContext db, IRealtimeService r
             ?? throw new KeyNotFoundException("Driver profile not found.");
         var driverWallet = await DriverWallets.ForAsync(db, dp, ct);
 
+        var cashCap = await MarketMoney.CashCapAsync(db, ct);
+
         if (cmd.Request.Online)
         {
             if (dp.KycStatus != KycStatus.Approved)
@@ -35,11 +37,10 @@ public class SetDriverStatusHandler(IApplicationDbContext db, IRealtimeService r
             if (!dp.OnboardingComplete)
                 throw new InvalidOperationException("FORBIDDEN: Onboarding is not complete.");
 
-            const long CashCap = 10_000;
             var cashOwed = driverWallet.PendingCashSettlement;
-            if (cashOwed >= CashCap)
+            if (cashOwed >= cashCap)
                 throw new InvalidOperationException(
-                    $"FORBIDDEN: Cash settlement balance ({cashOwed}) exceeds the cap. Please settle before going online.");
+                    $"FORBIDDEN: Cash settlement balance ({cashOwed:N0} {driverWallet.Currency}) has reached the {cashCap:N0} limit. Please settle before going online.");
         }
 
         dp.IsOnline = cmd.Request.Online;
@@ -80,14 +81,13 @@ public class SetDriverStatusHandler(IApplicationDbContext db, IRealtimeService r
         await AdminRealtimeNotify.ConsoleInvalidateAsync(realtime, market, "ops", ct);
 
         var cashSettlement = driverWallet.PendingCashSettlement;
-        const long Cap = 10_000;
         return new DriverStatusDto(
             IsOnline: dp.IsOnline,
             KycStatus: dp.KycStatus.ToString().ToLower(),
             OnboardingComplete: dp.OnboardingComplete,
             VerticalsAllowed: dp.VerticalsAllowed.Select(v => v.ToString().ToLower()).ToArray(),
             PendingCashSettlement: cashSettlement,
-            CashCapBlocked: cashSettlement >= Cap);
+            CashCapBlocked: cashSettlement >= cashCap);
     }
 
     private static Vertical? ParseDriverVertical(string raw) => raw.ToLowerInvariant() switch

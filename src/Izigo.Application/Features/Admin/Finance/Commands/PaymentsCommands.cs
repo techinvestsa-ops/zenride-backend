@@ -103,7 +103,7 @@ public class RefundPaymentHandler(IApplicationDbContext db, IAuditService audit)
 public record ReplayWebhookCommand(string PaymentId, string? EventId,
     string StaffId, string StaffName) : IRequest<FinanceCommandResult>;
 
-public class ReplayWebhookHandler(IApplicationDbContext db, IAuditService audit)
+public class ReplayWebhookHandler(IApplicationDbContext db, IAuditService audit, IPaymentGateway gateway)
     : IRequestHandler<ReplayWebhookCommand, FinanceCommandResult>
 {
     public async Task<FinanceCommandResult> Handle(ReplayWebhookCommand cmd, CancellationToken ct)
@@ -122,10 +122,19 @@ public class ReplayWebhookHandler(IApplicationDbContext db, IAuditService audit)
         if (latestWebhook.IsProcessed && cmd.EventId != null)
             return new(true, null); // idempotent replay — already processed
 
-        // Mark as processed and update payment status
+        if (payment.Status == PaymentStatus.Succeeded) return new(true, null);
+
+        // Read the event again rather than assuming it was good news, and credit
+        // the wallet exactly as the live webhook would have.
+        var evt = await Izigo.Application.Features.Payments.Helpers.PaymentSettlement.ReadAsync(
+            gateway, latestWebhook.Gateway, latestWebhook.RawPayload, ct);
+        if (evt is null || evt.PaymentRef != payment.Id) return new(false, "WEBHOOK_NOT_FOUND");
+        if (evt.Outcome != PaymentStatus.Succeeded) return new(false, "PAYMENT_NOT_CONFIRMED_BY_GATEWAY");
+
+        await Izigo.Application.Features.Payments.Helpers.PaymentSettlement.ApplyAsync(
+            db, payment, evt, latestWebhook.Gateway, ct);
         latestWebhook.IsProcessed = true;
         latestWebhook.ProcessedAt = DateTime.UtcNow;
-        payment.Status = PaymentStatus.Succeeded;
 
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.PaymentReplayWebhook,
             "Payment", cmd.PaymentId, reason: "Admin replayed webhook",

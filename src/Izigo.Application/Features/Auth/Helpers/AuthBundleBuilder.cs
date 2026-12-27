@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Auth.Dtos;
 using Izigo.Domain.Entities;
@@ -92,7 +93,7 @@ public static class AuthBundleBuilder
                 CreatedAt: user.CreatedAt,
                 Rating: user.Rating,
                 WalletBalance: wallet?.Balance ?? 0,
-                Currency: wallet?.Currency ?? "XOF",
+                Currency: wallet?.Currency ?? MarketMoney.DefaultCurrency,
                 AccountStatus: user.Status.ToString().ToLower(),
                 SuspensionReason: user.SuspensionReason
             ),

@@ -322,7 +322,7 @@ public class DriverJobLifecycleTests
             Moq.It.Is<object>(e => ((Izigo.Application.Features.Realtime.Dtos.RideStatusChangedEvent)e).Status == "arrived_at_dropoff"),
             Moq.It.IsAny<CancellationToken>()), Moq.Times.Once);
         push.Verify(p => p.SendAsync("rider-token", "You've arrived",
-            Moq.It.Is<string>(body => body.Contains("1,200 XOF") && body.Contains("cash")),
+            Moq.It.Is<string>(body => body.Contains("1,296 XOF") && body.Contains("cash")),
             Moq.It.IsAny<string>(), trip.Id, Moq.It.IsAny<string?>(), Moq.It.IsAny<string?>(),
             Moq.It.IsAny<bool>(), Moq.It.IsAny<CancellationToken>()), Moq.Times.Once);
     }
@@ -453,11 +453,11 @@ public class DriverJobLifecycleTests
         var riderId  = Guid.NewGuid().ToString();
         var dp = new DriverProfileEntity { UserId = driverId, CancellationRate = 0.0m };
         db.DriverProfiles.Add(dp);
-        var trip = BuildTrip(driverId, riderId, JobState.Accepted);
+        var trip = BuildTrip(driverId, riderId, JobState.PickedUp);
         db.Trips.Add(trip);
         await db.SaveChangesAsync();
 
-        var handler = new CancelJobHandler(db, FakeServices.Realtime(), FakeServices.Push());
+        var handler = new CancelJobHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher());
         await handler.Handle(
             new CancelJobCommand(driverId, trip.Id, "vehicle_issue"), CancellationToken.None);
 
@@ -477,7 +477,7 @@ public class DriverJobLifecycleTests
         db.Trips.Add(trip);
         await db.SaveChangesAsync();
 
-        var handler = new CancelJobHandler(db, FakeServices.Realtime(), FakeServices.Push());
+        var handler = new CancelJobHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher());
         var act = () => handler.Handle(
             new CancelJobCommand(driverId, trip.Id, null), CancellationToken.None);
 

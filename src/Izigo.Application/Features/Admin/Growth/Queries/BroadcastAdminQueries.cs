@@ -68,7 +68,7 @@ public class GetAdminBroadcastsHandler(IApplicationDbContext db)
 
 public record GetAdminReportsQuery(string Market) : IRequest<object>;
 
-public class GetAdminReportsHandler(IApplicationDbContext db)
+public class GetAdminReportsHandler(IApplicationDbContext db, IFileStorageService storage)
     : IRequestHandler<GetAdminReportsQuery, object>
 {
     private static readonly (string Key, string Contents, string[] Formats)[] Catalogue =
@@ -106,7 +106,7 @@ public class GetAdminReportsHandler(IApplicationDbContext db)
                 formats    = r.Formats,
                 last_run   = lastRun?.CompletedAt,
                 last_status = lastRun?.Status,
-                result_url = lastRun?.ResultUrl
+                result_url = lastRun?.ResultUrl is { } url ? storage.GetSignedUrl(url, 60) : null
             };
         }).ToList();
 
@@ -119,7 +119,7 @@ public class GetAdminReportsHandler(IApplicationDbContext db)
 
 public record GetBackgroundJobQuery(string JobId) : IRequest<object?>;
 
-public class GetBackgroundJobHandler(IApplicationDbContext db)
+public class GetBackgroundJobHandler(IApplicationDbContext db, IFileStorageService storage)
     : IRequestHandler<GetBackgroundJobQuery, object?>
 {
     public async Task<object?> Handle(GetBackgroundJobQuery req, CancellationToken ct)
@@ -144,7 +144,7 @@ public class GetBackgroundJobHandler(IApplicationDbContext db)
                 type         = job.Type,
                 status       = job.Status,
                 progress     = job.Progress,
-                result_url   = job.ResultUrl,
+                result_url   = job.ResultUrl is null ? null : storage.GetSignedUrl(job.ResultUrl, 60),
                 error        = job.Error,
                 completed_at = job.CompletedAt,
                 created_at   = job.CreatedAt

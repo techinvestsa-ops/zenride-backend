@@ -4,6 +4,7 @@ using Izigo.Api.Hubs;
 using Izigo.Api.Middleware;
 using Izigo.Infrastructure.Persistence;
 using Izigo.Infrastructure.Services;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.FileProviders;
 using Serilog;
 
@@ -62,7 +63,7 @@ try
         signalR.AddAzureSignalR(azureSignalR);
 
     var corsOrigins = (builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [])
-        .Append("http://localhost:3000")
+        .Append(builder.Environment.IsDevelopment() ? "http://localhost:3000" : "")
         .Append("https://admin-dashboard-tisa.azurewebsites.net")
         .Append("https://admin.zenride.app")
         .Where(origin => !string.IsNullOrWhiteSpace(origin))
@@ -79,18 +80,47 @@ try
     // ── App ─────────────────────────────────────────────────────────────────
     var app = builder.Build();
 
+    if (!app.Environment.IsDevelopment())
+        ProductionConfigCheck.Log(app.Configuration);
+
+    // App Service's front end passes the caller's address in X-Forwarded-For; without
+    // this every caller has the same IP and shares one rate limit. Only trusted there,
+    // where nothing can reach the app except through that front end.
+    if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WEBSITE_SITE_NAME")))
+    {
+        var forwarded = new ForwardedHeadersOptions
+        {
+            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+            ForwardLimit = 1,
+        };
+        forwarded.KnownNetworks.Clear();
+        forwarded.KnownProxies.Clear();
+        app.UseForwardedHeaders(forwarded);
+    }
+
     // CORS has to wrap error responses. Otherwise a failed login is reported
     // by the browser as a CORS error and the real status never surfaces.
     app.UseCors();
     app.UseMiddleware<ExceptionMiddleware>();
     app.UseSerilogRequestLogging();
-    app.UseRateLimiter();
     app.UseAuthentication();
     app.UseAuthorization();
+    app.UseRateLimiter();   // after authorization, so signed-in users are limited per account
     app.UseMiddleware<AccountLockMiddleware>();
 
     var uploadRoot = LocalFileStorageService.ResolveRoot(builder.Configuration);
     Directory.CreateDirectory(uploadRoot);
+    app.Use(async (ctx, next) =>
+    {
+        if (ctx.Request.Path.StartsWithSegments("/uploads", out var file) &&
+            !LocalFileStorageService.MayServe(app.Configuration, file.Value?.TrimStart('/') ?? "",
+                ctx.Request.Query["exp"], ctx.Request.Query["sig"]))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+        await next();
+    });
     app.UseStaticFiles(new StaticFileOptions
     {
         FileProvider = new PhysicalFileProvider(uploadRoot),
@@ -101,22 +131,17 @@ try
     app.MapHub<IzigoHub>("/hubs/izigo");
     app.MapHub<AdminHub>("/hubs/admin");
 
-    //if (app.Environment.IsDevelopment())
-    //{
-    //    app.UseSwagger();
-    //    app.UseSwaggerUI(opts =>
-    //    {
-    //        opts.SwaggerEndpoint("/swagger/v1/swagger.json", "Izigo API v1");
-    //        opts.RoutePrefix = "swagger";
-    //    });
-    //    app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
-    //}
-    app.UseSwagger();
-    app.UseSwaggerUI(opts =>
+    // Lists every endpoint, admin ones included, so it stays off public servers
+    // unless Swagger:Enabled is set (staging).
+    if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
     {
-        opts.SwaggerEndpoint("v1/swagger.json", "Izigo API v1");
-        opts.RoutePrefix = "swagger";
-    });
+        app.UseSwagger();
+        app.UseSwaggerUI(opts =>
+        {
+            opts.SwaggerEndpoint("v1/swagger.json", "Izigo API v1");
+            opts.RoutePrefix = "swagger";
+        });
+    }
     if (app.Environment.IsDevelopment())
     {
         app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();

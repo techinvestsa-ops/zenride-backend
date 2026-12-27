@@ -34,6 +34,10 @@ jobs:
       - name: Build
         run: dotnet build ${{ env.PROJECT_PATH }} --configuration Release --no-restore
 
+      # A failing test stops the deploy.
+      - name: Test
+        run: dotnet test tests/Izigo.Application.Tests --configuration Release
+
       - name: Publish
         run: dotnet publish ${{ env.PROJECT_PATH }} --configuration Release --output ./${{ env.PUBLISH_OUTPUT }}
 

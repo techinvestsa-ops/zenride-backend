@@ -91,8 +91,7 @@ public class BookSeatsHandler(IApplicationDbContext db, IRealtimeService realtim
     {
         var req = cmd.Request;
 
-        if (!Enum.TryParse<PaymentMethod>(req.PaymentMethod.Replace("_", ""), true, out var payMethod))
-            throw new ArgumentException("VALIDATION_ERROR: Invalid payment_method.");
+        var payMethod = TripPayments.Parse(req.PaymentMethod);
 
         // Pessimistic lock: re-read listing inside the same SaveChanges to avoid TOCTOU
         var listing = await db.CoRideListings

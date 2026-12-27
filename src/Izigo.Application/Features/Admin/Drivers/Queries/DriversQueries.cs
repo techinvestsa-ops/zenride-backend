@@ -167,6 +167,7 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
         var lastPage = (int)Math.Ceiling((double)total / perPage);
         var paged    = profiles.Skip((req.Page - 1) * perPage).Take(perPage).ToList();
 
+        var currency = await MarketMoney.CurrencyAsync(db, ct);
         var result = paged.Select(d =>
         {
             walletMap.TryGetValue(d.Id, out var wallet);
@@ -180,7 +181,7 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
                 earningsMap.GetValueOrDefault(d.Id, 0),
                 wallet?.PendingCashSettlement ?? 0,
                 wallet?.AvailableBalance ?? 0,
-                "XOF",
+                currency,
                 0m, // rating is on User.Rating via DriverProfile — can join if needed
                 docsExpiringMap?.GetValueOrDefault(d.Id),
                 d.Status.ToString().ToLower(),
@@ -259,7 +260,7 @@ public class GetAdminDriverDetailHandler(IApplicationDbContext db)
             new DriverMoneyDto(
                 driverWallet?.AvailableBalance ?? 0,
                 driverWallet?.PendingCashSettlement ?? 0,
-                lifetimeEarnings, "XOF",
+                lifetimeEarnings, await MarketMoney.CurrencyAsync(db, ct),
                 payoutAccountMasked, payoutMethod?.Method),
             docs);
     }

@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Profile.Dtos;
 using MediatR;
@@ -19,7 +20,7 @@ public class GetProfileHandler(IApplicationDbContext db) : IRequestHandler<GetPr
             .Select(w => new { w.Balance, w.Currency })
             .FirstOrDefaultAsync(ct);
 
-        return Map(user, wallet?.Balance ?? 0, wallet?.Currency ?? "XOF");
+        return Map(user, wallet?.Balance ?? 0, wallet?.Currency ?? MarketMoney.DefaultCurrency);
     }
 
     internal static UserProfileDto Map(Domain.Entities.User user, long balance, string currency) =>

@@ -28,6 +28,7 @@ public class AuthController(
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("otp/verify")]
     public async Task<IActionResult> VerifyOtp(
         [FromBody] VerifyOtpRequest req, CancellationToken ct)
@@ -50,6 +51,7 @@ public class AuthController(
     // ── Registration & Login ─────────────────────────────────────────────────
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("register")]
     public async Task<IActionResult> Register(
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
@@ -86,6 +88,7 @@ public class AuthController(
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("login")]
     public async Task<IActionResult> Login(
         [FromBody] LoginRequest req, CancellationToken ct)
@@ -182,6 +185,7 @@ public class AuthController(
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("password/verify-code")]
     public async Task<IActionResult> VerifyPasswordCode(
         [FromBody] VerifyResetCodeRequest req, CancellationToken ct)
@@ -192,6 +196,7 @@ public class AuthController(
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("password/reset")]
     public async Task<IActionResult> ResetPassword(
         [FromBody] ResetPasswordRequest req, CancellationToken ct)
@@ -226,6 +231,7 @@ public class AuthController(
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("biometric/login")]
     public async Task<IActionResult> BiometricLogin(
         [FromBody] BiometricLoginRequest req, CancellationToken ct)

@@ -92,6 +92,19 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         modelBuilder.Entity<Trip>().HasIndex(t => new { t.RiderId, t.CreatedAt });
         modelBuilder.Entity<Trip>().HasIndex(t => new { t.Market, t.JobState, t.CreatedAt });
 
+        // ── Lost-update protection ──────────────────────────────────────────
+        // An UPDATE only applies if these still hold what was read. Otherwise two
+        // drivers could win one trip, or two requests spend one balance.
+        modelBuilder.Entity<Trip>().Property(t => t.JobState).IsConcurrencyToken();
+        modelBuilder.Entity<Trip>().Property(t => t.DriverId).IsConcurrencyToken();
+        modelBuilder.Entity<Quote>().Property(q => q.IsUsed).IsConcurrencyToken();
+        modelBuilder.Entity<Wallet>().Property(w => w.Balance).IsConcurrencyToken();
+        modelBuilder.Entity<DriverWallet>().Property(w => w.AvailableBalance).IsConcurrencyToken();
+        modelBuilder.Entity<DriverWallet>().Property(w => w.PendingCashSettlement).IsConcurrencyToken();
+        modelBuilder.Entity<Payment>().Property(p => p.Status).IsConcurrencyToken();
+        modelBuilder.Entity<Payout>().Property(p => p.Status).IsConcurrencyToken();
+        modelBuilder.Entity<CoRideListing>().Property(l => l.SeatsTaken).IsConcurrencyToken();
+
         // The decimal(18,2) default rounds coordinates to ~1.1 km.
         foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(t => t.GetProperties()))
         {

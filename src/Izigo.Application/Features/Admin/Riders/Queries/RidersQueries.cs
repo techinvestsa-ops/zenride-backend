@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Application.Features.Admin.Ops.Queries;
@@ -107,7 +108,7 @@ public class GetAdminRidersHandler(IApplicationDbContext db)
                 Trips   = trip?.Count ?? 0,
                 Spend   = trip?.Spend ?? 0L,
                 Balance = wallet?.Balance ?? 0L,
-                Currency = wallet?.Currency ?? "XOF"
+                Currency = wallet?.Currency ?? MarketMoney.DefaultCurrency
             };
         }).ToList();
 
@@ -255,7 +256,7 @@ public class GetAdminRiderDetailHandler(IApplicationDbContext db)
             .Select(u => new { u.Id, Name = u.FirstName + " " + u.LastName, JoinedAt = u.CreatedAt })
             .ToListAsync(ct);
 
-        var currency = wallet?.Currency ?? "XOF";
+        var currency = wallet?.Currency ?? MarketMoney.DefaultCurrency;
 
         return new RiderDetailDto(
             user.Id,

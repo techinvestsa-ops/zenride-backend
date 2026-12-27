@@ -10,7 +10,19 @@ namespace Izigo.Application.Features.Config.Queries;
 
 // ── GET /config ───────────────────────────────────────────────────────────────
 
-public record GetConfigQuery(string Market) : IRequest<ConfigDto>;
+/// <param name="App">"rider" or "driver"; null (older builds) means either app's maintenance counts.</param>
+public record GetConfigQuery(string Market, string? App = null) : IRequest<ConfigDto>;
+
+internal static class Maintenance
+{
+    /// Each app has its own switch: closing the driver app must not lock riders out.
+    public static bool IsOn(Domain.Entities.PlatformConfig cfg, string? app) => app?.ToLowerInvariant() switch
+    {
+        "rider"  => cfg.MaintenanceModeRider,
+        "driver" => cfg.MaintenanceModeDriver,
+        _        => cfg.MaintenanceModeRider || cfg.MaintenanceModeDriver
+    };
+}
 
 public class GetConfigHandler(IApplicationDbContext db) : IRequestHandler<GetConfigQuery, ConfigDto>
 {
@@ -33,7 +45,7 @@ public class GetConfigHandler(IApplicationDbContext db) : IRequestHandler<GetCon
 
         return new ConfigDto(
             MinAppVersion: new MinAppVersionDto(cfg.MinAppVersionAndroid, cfg.MinAppVersionIos),
-            MaintenanceMode: cfg.MaintenanceModeRider || cfg.MaintenanceModeDriver,
+            MaintenanceMode: Maintenance.IsOn(cfg, req.App),
             MaintenanceMessage: cfg.MaintenanceMessage,
             Currency: cfg.Currency,
             CurrencySymbol: cfg.CurrencySymbol,
@@ -61,7 +73,7 @@ public class GetConfigHandler(IApplicationDbContext db) : IRequestHandler<GetCon
 
 // ── GET /config/version-check ─────────────────────────────────────────────────
 
-public record GetVersionCheckQuery(string Platform, string Version, string Market)
+public record GetVersionCheckQuery(string Platform, string Version, string Market, string? App = null)
     : IRequest<VersionCheckDto>;
 
 public class GetVersionCheckHandler(IApplicationDbContext db)
@@ -76,7 +88,7 @@ public class GetVersionCheckHandler(IApplicationDbContext db)
         if (cfg == null) return new VersionCheckDto("none", null);
 
         // Maintenance takes precedence
-        if (cfg.MaintenanceModeRider || cfg.MaintenanceModeDriver)
+        if (Maintenance.IsOn(cfg, req.App))
             return new VersionCheckDto("maintenance", null);
 
         var (minVersion, storeUrl) = req.Platform.ToLower() == "ios"

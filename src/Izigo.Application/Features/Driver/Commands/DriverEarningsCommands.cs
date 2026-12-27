@@ -22,6 +22,21 @@ public class WithdrawEarningsHandler(IApplicationDbContext db)
         var req = cmd.Request;
         var wallet = await DriverWalletHelper.GetOrCreateAsync(cmd.DriverId, db, ct);
 
+        if (wallet.IsLocked)
+            throw new InvalidOperationException("CONFLICT: Your wallet is locked. Contact support.");
+
+        // Same request sent again (bad connection, double tap): one payout only.
+        if (req.IdempotencyKey != null)
+        {
+            var earlier = await db.Payouts.FirstOrDefaultAsync(
+                p => p.DriverId == cmd.DriverId && p.IdempotencyKey == req.IdempotencyKey, ct);
+            var earlierTx = earlier is null ? null : await db.DriverWalletTransactions
+                .FirstOrDefaultAsync(t => t.ReferenceId == earlier.Id && t.Type == "withdrawal", ct);
+            if (earlierTx is not null)
+                return new DriverWalletTransactionDto(earlierTx.Id, earlierTx.Type, earlierTx.Amount,
+                    earlierTx.BalanceAfter, "processing", earlierTx.ReferenceId, earlierTx.Reason, earlierTx.CreatedAt);
+        }
+
         if (wallet.AvailableBalance < req.Amount)
             throw new InvalidOperationException("CONFLICT: INSUFFICIENT_BALANCE");
 
@@ -62,8 +77,6 @@ public class WithdrawEarningsHandler(IApplicationDbContext db)
         db.DriverWalletTransactions.Add(tx);
 
         await db.SaveChangesAsync(ct);
-
-        // TODO: trigger payout disbursement via gateway background job
 
         return new DriverWalletTransactionDto(tx.Id, tx.Type, tx.Amount,
             tx.BalanceAfter, "processing", tx.ReferenceId, tx.Reason, tx.CreatedAt);
@@ -164,11 +177,11 @@ public class PayCashSettlementHandler(IApplicationDbContext db)
 
         await db.SaveChangesAsync(ct);
 
-        const long Cap = 10_000;
+        var cap = await MarketMoney.CashCapAsync(db, ct);
         return new CashSettlementDto(
             Outstanding: wallet.PendingCashSettlement,
-            Cap:         Cap,
-            IsBlocked:   wallet.PendingCashSettlement >= Cap,
+            Cap:         cap,
+            IsBlocked:   wallet.PendingCashSettlement >= cap,
             Currency:    wallet.Currency,
             PendingConfirmation: claimed + req.Amount);
     }
@@ -183,7 +196,7 @@ internal static class DriverWalletHelper
     {
         var w = await db.DriverWallets.FirstOrDefaultAsync(w => w.DriverId == driverId, ct);
         if (w != null) return w;
-        w = new Domain.Entities.DriverWallet { DriverId = driverId };
+        w = new Domain.Entities.DriverWallet { DriverId = driverId, Currency = await MarketMoney.CurrencyAsync(db, ct) };
         db.DriverWallets.Add(w);
         await db.SaveChangesAsync(ct);
         return w;

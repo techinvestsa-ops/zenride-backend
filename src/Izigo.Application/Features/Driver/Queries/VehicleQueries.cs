@@ -27,7 +27,7 @@ public class GetVehiclesHandler(IApplicationDbContext db)
 
 public record GetDocumentsQuery(string DriverId) : IRequest<List<DriverDocumentDto>>;
 
-public class GetDocumentsHandler(IApplicationDbContext db)
+public class GetDocumentsHandler(IApplicationDbContext db, IFileStorageService storage)
     : IRequestHandler<GetDocumentsQuery, List<DriverDocumentDto>>
 {
     public async Task<List<DriverDocumentDto>> Handle(GetDocumentsQuery req, CancellationToken ct)
@@ -41,14 +41,21 @@ public class GetDocumentsHandler(IApplicationDbContext db)
         return docs.Select(d => new DriverDocumentDto(
             d.Id,
             d.Type.ToString().ToLower(),
-            d.FileUrl,
-            d.BackFileUrl,
+            OwnLink(d.FileUrl, req.DriverId) ?? "",
+            OwnLink(d.BackFileUrl, req.DriverId),
             d.Status.ToString().ToLower(),
             d.RejectionReason,
             d.ExpiresAt,
             DaysToExpiry: d.ExpiresAt.HasValue ? (int)(d.ExpiresAt.Value.Date - now).TotalDays : null,
             d.CreatedAt)).ToList();
     }
+
+    // The app sends document URLs back to us, so a driver could submit someone
+    // else's. Only files in their own folder get a link that opens.
+    private string? OwnLink(string? stored, string driverId) =>
+        stored is not null && stored.Contains($"/kyc/{driverId}/", StringComparison.Ordinal)
+            ? storage.GetSignedUrl(stored)
+            : stored;
 }
 
 // ── GET /driver/preferences ───────────────────────────────────────────────────

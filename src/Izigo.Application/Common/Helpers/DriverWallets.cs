@@ -19,7 +19,7 @@ public static class DriverWallets
         var wallet = await db.DriverWallets.FirstOrDefaultAsync(w => w.DriverId == dp.UserId, ct);
         if (wallet is null)
         {
-            wallet = new DriverWallet { DriverId = dp.UserId };
+            wallet = new DriverWallet { DriverId = dp.UserId, Currency = await MarketMoney.CurrencyAsync(db, ct) };
             db.DriverWallets.Add(wallet);
         }
         dp.DriverWallet = wallet;

@@ -20,7 +20,7 @@ public class GetFaqsHandler : IRequestHandler<GetFaqsQuery, List<FaqDto>>
         new("f2", "How do I top up my wallet?",      "Go to Wallet → Top up. Choose your mobile money provider and enter the amount.",              "wallet"),
         new("f3", "My driver didn't arrive. What should I do?", "Tap 'Contact Driver' to call them. If they are unreachable, you can cancel without charge.", "rides"),
         new("f4", "How do I report a safety issue?", "During a trip, press the shield icon to trigger an SOS. After the trip, use 'Report Trip'.",  "safety"),
-        new("f5", "What is the referral bonus?",     "You earn 1,000 XOF when someone signs up using your referral code and completes their first trip.", "referral"),
+        new("f5", "What is the referral bonus?",     "When you join with a friend's referral code, a bonus is added to your wallet.", "referral"),
         new("f6", "How does the co-ride pricing work?", "Each seat is priced individually. The total is seat price × seats + platform fee.",          "coride"),
     ];
 
@@ -28,7 +28,7 @@ public class GetFaqsHandler : IRequestHandler<GetFaqsQuery, List<FaqDto>>
     [
         new("d1", "When do I receive my earnings?",  "Wallet earnings are credited instantly. Withdrawals are processed within 1 business day.",   "earnings"),
         new("d2", "How do I update my vehicle?",     "Go to Driver → Vehicles, then edit or add a vehicle. New vehicles require admin approval.", "vehicles"),
-        new("d3", "What is the cash settlement cap?", "When you owe more than 10,000 XOF from cash trips, you cannot go online until you settle.", "earnings"),
+        new("d3", "What is the cash settlement cap?", "It is the most you can owe ZenRide from cash trips. Above it, you cannot go online until you settle. Your limit is shown on the Wallet screen.", "earnings"),
         new("d4", "How do I complete KYC?",          "Complete all 8 steps in the onboarding checklist, then tap Submit for Review.",              "kyc"),
     ];
 

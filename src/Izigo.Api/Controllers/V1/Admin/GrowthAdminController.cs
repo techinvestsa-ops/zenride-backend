@@ -138,7 +138,7 @@ public class GrowthAdminController : AdminBaseController
 
         var result = await Mediator.Send(new CreateIncentiveCommand(
             req.Title, req.Audience, req.Condition ?? new { },
-            req.Reward, req.Currency ?? "XOF", req.BudgetCap,
+            req.Reward, req.Currency ?? Izigo.Application.Common.Helpers.MarketMoney.DefaultCurrency, req.BudgetCap,
             req.StartsAt, req.EndsAt,
             Market, StaffId, CurrentStaff.Email ?? StaffId), ct);
 

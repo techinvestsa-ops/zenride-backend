@@ -351,7 +351,7 @@ public class Incentive : BaseEntity
     public string Audience { get; set; } = string.Empty;
     public string ConditionJson { get; set; } = "{}"; // trips / hours / zone / time_window
     public long Reward { get; set; }
-    public string Currency { get; set; } = "XOF";
+    public string Currency { get; set; } = "GNF";
     public long? BudgetCap { get; set; }
     public long BudgetUsed { get; set; }
     public bool IsActive { get; set; } = true;

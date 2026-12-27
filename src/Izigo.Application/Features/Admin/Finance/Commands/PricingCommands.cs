@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Domain.Enums;
 using MediatR;
@@ -108,7 +109,7 @@ public class UpdateCommissionHandler(IApplicationDbContext db, IAuditService aud
             CommissionRate       = cmd.CommissionRate,
             BonusRate            = cmd.BonusRate,
             BonusLabel           = cmd.BonusLabel ?? current?.BonusLabel ?? "Bonus",
-            CashSettlementCap    = cmd.CashSettlementCap ?? current?.CashSettlementCap ?? 10_000,
+            CashSettlementCap    = cmd.CashSettlementCap ?? current?.CashSettlementCap ?? MarketMoney.DefaultCashCap,
             VerticalOverridesJson = cmd.VerticalOverridesJson ?? current?.VerticalOverridesJson ?? "{}",
             Version              = nextVersion,
             EffectiveFrom        = cmd.EffectiveFrom ?? DateTime.UtcNow,

@@ -15,8 +15,9 @@ public static class RiderWalletPayments
         if (wallet == null || wallet.Balance < amount)
         {
             var balance = wallet?.Balance ?? 0;
+            var currency = await MarketMoney.CurrencyAsync(db, ct);
             throw new InvalidOperationException(
-                $"CONFLICT: Insufficient wallet balance ({balance} XOF) for this fare ({amount} XOF). Top up your wallet or choose another payment method.");
+                $"CONFLICT: Insufficient wallet balance ({balance:N0} {currency}) for this fare ({amount:N0} {currency}). Top up your wallet or choose another payment method.");
         }
         if (wallet.IsLocked)
             throw new InvalidOperationException(

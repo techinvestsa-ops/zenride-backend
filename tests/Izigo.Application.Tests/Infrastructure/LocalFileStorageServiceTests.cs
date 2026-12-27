@@ -9,6 +9,7 @@ namespace Izigo.Application.Tests.Infrastructure;
 
 public class LocalFileStorageServiceTests : IDisposable
 {
+    private IConfiguration _config = null!;
     private readonly string _root = Path.Combine(Path.GetTempPath(), "izigo-storage-tests", Guid.NewGuid().ToString("N"));
 
     public void Dispose()
@@ -23,8 +24,10 @@ public class LocalFileStorageServiceTests : IDisposable
             {
                 ["Storage:LocalPath"] = _root,
                 ["Storage:BaseUrl"]   = baseUrl ?? "http://localhost:5000/uploads",
+                ["Jwt:Secret"]        = "test-secret",
             })
             .Build();
+        _config = config;
         return new LocalFileStorageService(config,
             new HttpContextAccessor { HttpContext = context },
             NullLogger<LocalFileStorageService>.Instance);
@@ -67,7 +70,7 @@ public class LocalFileStorageServiceTests : IDisposable
     {
         var storage = Build(context: Request("api.example", forwardedProto: "https"));
 
-        storage.GetSignedUrl(stored).Should().Be("https://api.example/uploads/kyc/u1/a.jpg");
+        storage.GetSignedUrl(stored).Should().StartWith("https://api.example/uploads/kyc/u1/a.jpg?exp=");
     }
 
     [Fact]
@@ -82,6 +85,31 @@ public class LocalFileStorageServiceTests : IDisposable
     [Fact]
     public void GetSignedUrl_FallsBackToARelativePathOutsideARequest()
     {
-        Build().GetSignedUrl("/uploads/kyc/u1/a.jpg").Should().Be("/uploads/kyc/u1/a.jpg");
+        Build().GetSignedUrl("/uploads/kyc/u1/a.jpg").Should().StartWith("/uploads/kyc/u1/a.jpg?exp=");
+    }
+
+    private bool Serve(string url)
+    {
+        var uri = new Uri(new Uri("https://api.example"), url);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+        return LocalFileStorageService.MayServe(_config, uri.AbsolutePath["/uploads/".Length..],
+            query.TryGetValue("exp", out var e) ? e.ToString() : null,
+            query.TryGetValue("sig", out var s) ? s.ToString() : null);
+    }
+
+    [Fact]
+    public void IdDocuments_OpenOnlyWithAValidUnexpiredLink()
+    {
+        var storage = Build();
+        var link = storage.GetSignedUrl("kyc/u1/a.jpg");
+
+        Serve(link).Should().BeTrue();
+        Serve("/uploads/kyc/u1/a.jpg").Should().BeFalse();
+        Serve(link.Replace("u1", "u2")).Should().BeFalse();
+        Serve(storage.GetSignedUrl("kyc/u1/a.jpg", expiryMinutes: -1)).Should().BeFalse();
+        Serve("/uploads/reports/daily.csv").Should().BeFalse();
+        Serve("/uploads/avatars/u1/me.jpg").Should().BeTrue();
+        // A signed link the app sends back is recognised and signed afresh.
+        Serve(storage.GetSignedUrl(link)).Should().BeTrue();
     }
 }

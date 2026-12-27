@@ -44,6 +44,7 @@ public static class DbSeeder
         await ApplyGuineaFaresAsync(db, logger);
         await SeedDispatchConfigsAsync(db, logger);
         await SeedCommissionConfigsAsync(db, logger);
+        await ApplyGuineaMoneyAsync(db, logger);
         await SeedFeatureFlagsAsync(db, logger);
         await SeedCiZonesAsync(db, logger);
         await SeedCiContentAsync(db, logger);
@@ -279,7 +280,7 @@ public static class DbSeeder
                 CommissionRate       = 0.25m,   // 25% platform commission
                 BonusRate            = 0.035m,  // 3.5% ChopMonie bonus pool
                 BonusLabel           = "ChopMonie Bonus",
-                CashSettlementCap    = market == "ci" ? 10_000 : 5_000,  // XOF / NGN daily cash cap
+                CashSettlementCap    = market == "ci" ? 150_000 : 5_000,  // GNF / NGN
                 VerticalOverridesJson = "{}",
                 Version              = 1,
                 Market               = market
@@ -288,6 +289,34 @@ public static class DbSeeder
         }
 
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Moves limits and wallets left over from CFA francs to Guinean francs,
+    /// once: afterwards no row matches. Balances are already GNF, since trips
+    /// are priced in it. A 10,000 cap is about one US dollar in GNF and would
+    /// take drivers offline after a trip or two.
+    /// </summary>
+    private static async Task ApplyGuineaMoneyAsync(ApplicationDbContext db, ILogger logger)
+    {
+        var caps = await db.CommissionConfigs
+            .Where(c => c.Market == "ci" && c.CashSettlementCap == 10_000)
+            .ExecuteUpdateAsync(u => u.SetProperty(c => c.CashSettlementCap, 150_000L));
+        var riders = await db.Wallets
+            .Where(w => w.Currency == "XOF")
+            .ExecuteUpdateAsync(u => u
+                .SetProperty(w => w.Currency, "GNF")
+                .SetProperty(w => w.MinTopup, w => w.MinTopup == 500 ? 5_000 : w.MinTopup)
+                .SetProperty(w => w.MaxBalance, w => w.MaxBalance == 1_000_000 ? 15_000_000 : w.MaxBalance));
+        var drivers = await db.DriverWallets
+            .Where(w => w.Currency == "XOF")
+            .ExecuteUpdateAsync(u => u
+                .SetProperty(w => w.Currency, "GNF")
+                .SetProperty(w => w.MinWithdrawal, w => w.MinWithdrawal == 1_000 ? 10_000 : w.MinWithdrawal));
+
+        if (caps + riders + drivers > 0)
+            logger.LogInformation("[Seed] Moved to GNF: caps={Caps} rider wallets={Riders} driver wallets={Drivers}",
+                caps, riders, drivers);
     }
 
     // ── Feature Flags ─────────────────────────────────────────────────────────
@@ -383,9 +412,9 @@ public static class DbSeeder
     {
         var pages = new (string Slug, string Body)[]
         {
-            ("terms", "En utilisant Izigo, vous acceptez nos conditions de service pour les courses, livraisons et paiements."),
+            ("terms", "En utilisant ZenRide, vous acceptez nos conditions de service pour les courses, livraisons et paiements."),
             ("privacy", "Nous collectons uniquement les données nécessaires au service, à la sécurité et au support client."),
-            ("about", "Izigo connecte passagers, chauffeurs et coursiers à Conakry et au-delà."),
+            ("about", "ZenRide connecte passagers, chauffeurs et coursiers à Conakry et au-delà."),
             ("driver-terms", "Les chauffeurs partenaires respectent les règles KYC, de sécurité et de règlement des espèces."),
         };
 

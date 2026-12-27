@@ -13,7 +13,7 @@ namespace Izigo.Application.Features.Rides.Helpers;
 /// </summary>
 public static class RideTips
 {
-    public const long MaxTip = 10_000;
+    public const long MaxTip = 100_000;
 
     public static async Task ApplyAsync(IApplicationDbContext db, Trip trip, long amount, CancellationToken ct)
     {

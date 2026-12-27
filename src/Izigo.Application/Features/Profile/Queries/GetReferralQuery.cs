@@ -42,8 +42,8 @@ public class GetReferralHandler(
         var earnedTotal = qualifiedReferrals * cfg.ReferralRewardPerInvite;
 
         var shareMessage = user.Language == "fr"
-            ? $"Utilisez mon code {code} sur Izigo pour obtenir une réduction sur votre premier trajet !"
-            : $"Use my code {code} on Izigo to get a discount on your first trip!";
+            ? $"Utilisez mon code {code} sur ZenRide pour obtenir une réduction sur votre premier trajet !"
+            : $"Use my code {code} on ZenRide to get a discount on your first trip!";
 
         return new ReferralDto(
             Code:            code,

@@ -43,8 +43,7 @@ public class CreatePackageHandler(
             }
         }
 
-        if (!Enum.TryParse<PaymentMethod>(req.PaymentMethod.Replace("_", ""), true, out var payMethod))
-            throw new ArgumentException("VALIDATION_ERROR: Invalid payment_method.");
+        var payMethod = TripPayments.Parse(req.PaymentMethod);
 
         if (!Enum.TryParse<ServiceClass>(req.ClassCode.Replace("_", ""), true, out var serviceClass) ||
             serviceClass is not (ServiceClass.PackageSmall or ServiceClass.PackageLarge))
@@ -184,7 +183,7 @@ public class CancelPackageHandler(IApplicationDbContext db, IRealtimeService rea
             PackageStatus.Cancelled or PackageStatus.Returned)
             throw new InvalidOperationException("CONFLICT: Package is already finalised.");
 
-        if (pkg.Status == PackageStatus.PickedUp)
+        if (pkg.Status is PackageStatus.PickedUp or PackageStatus.InTransit)
             throw new InvalidOperationException("CONFLICT: Package is in transit and cannot be cancelled.");
 
         pkg.Status = PackageStatus.Cancelled;

@@ -76,7 +76,13 @@ public interface IPaymentGateway
         CancellationToken ct = default);
 
     bool VerifyWebhookSignature(string gateway, string rawPayload, string? signature);
+
+    /// <summary>Asks CinetPay for the real status of one of our transactions.</summary>
+    Task<GatewayCheckResult> CheckCinetPayAsync(string paymentId, CancellationToken ct = default);
 }
+
+/// <summary>Outcome is Succeeded, Failed, or Processing while the customer has not finished.</summary>
+public record GatewayCheckResult(Domain.Enums.PaymentStatus Outcome, string GatewayStatus, long? Amount);
 
 public interface IAuditService
 {

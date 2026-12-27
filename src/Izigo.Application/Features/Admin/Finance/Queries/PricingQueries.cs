@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Domain.Enums;
@@ -34,7 +35,7 @@ public class GetMarketCurrencyHandler(IApplicationDbContext db)
     {
         var config = await db.PlatformConfigs.FirstOrDefaultAsync(c => c.Market == req.Market, ct);
         return new MarketCurrencyDto(
-            config?.Currency ?? "XOF",
+            config?.Currency ?? MarketMoney.DefaultCurrency,
             config?.CurrencySymbol ?? "F CFA",
             req.Market);
     }
@@ -106,7 +107,7 @@ public class GetCommissionHandler(IApplicationDbContext db)
             .FirstOrDefaultAsync(ct);
 
         // Return sensible defaults if no config exists yet
-        return config ?? new CommissionConfigDto(0.20m, 0.035m, "Bonus", 10_000, "{}", 1,
+        return config ?? new CommissionConfigDto(0.20m, 0.035m, "Bonus", MarketMoney.DefaultCashCap, "{}", 1,
             DateTime.UtcNow, req.Market);
     }
 }
@@ -172,7 +173,7 @@ public class SimulateFareHandler(IApplicationDbContext db)
             .ToListAsync(ct);
 
         if (!trips.Any())
-            return new SimulateResultDto(0, 0, 0, 0, 0, "XOF");
+            return new SimulateResultDto(0, 0, 0, 0, 0, await MarketMoney.CurrencyAsync(db, ct, req.Market));
 
         var currentRevenue = trips.Sum(t => (long)t.FareGross);
 
@@ -191,6 +192,7 @@ public class SimulateFareHandler(IApplicationDbContext db)
         var deltaPct = currentRevenue > 0
             ? Math.Round((decimal)delta / currentRevenue * 100, 1) : 0;
 
-        return new SimulateResultDto(trips.Count, currentRevenue, projectedRevenue, delta, deltaPct, "XOF");
+        return new SimulateResultDto(trips.Count, currentRevenue, projectedRevenue, delta, deltaPct,
+            await MarketMoney.CurrencyAsync(db, ct, req.Market));
     }
 }

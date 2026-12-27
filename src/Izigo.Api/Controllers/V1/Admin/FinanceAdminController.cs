@@ -275,6 +275,48 @@ public class FinanceAdminController : AdminBaseController
                 : UnprocessableEntity(new { success = false, error = new { code = result.ErrorCode } });
     }
 
+    /// <summary>Records that an approved payout was sent, with the transfer reference.</summary>
+    [HttpPost("api/v1/admin/payouts/{id}/mark-paid")]
+    public async Task<IActionResult> MarkPayoutPaid(string id,
+        [FromBody] MarkPayoutPaidRequest req, CancellationToken ct = default)
+    {
+        var check = CheckPermission("payouts.approve");
+        if (check is not null) return check;
+
+        if (string.IsNullOrWhiteSpace(req.Reference))
+            return BadRequest(new { success = false, error = new { code = "REFERENCE_REQUIRED" } });
+
+        var result = await Mediator.Send(
+            new MarkPayoutPaidCommand(id, req.Reference.Trim(), StaffId, CurrentStaff.Email ?? StaffId, Market), ct);
+
+        return result.Success
+            ? Ok(new { success = true })
+            : result.ErrorCode == "PAYOUT_NOT_FOUND"
+                ? NotFound(new { success = false, error = new { code = result.ErrorCode } })
+                : UnprocessableEntity(new { success = false, error = new { code = result.ErrorCode } });
+    }
+
+    /// <summary>Records that an approved payout could not be sent, so it can be retried or returned.</summary>
+    [HttpPost("api/v1/admin/payouts/{id}/mark-failed")]
+    public async Task<IActionResult> MarkPayoutFailed(string id,
+        [FromBody] MarkPayoutFailedRequest req, CancellationToken ct = default)
+    {
+        var check = CheckPermission("payouts.approve");
+        if (check is not null) return check;
+
+        if (string.IsNullOrWhiteSpace(req.Reason))
+            return BadRequest(new { success = false, error = new { code = "REASON_REQUIRED" } });
+
+        var result = await Mediator.Send(
+            new MarkPayoutFailedCommand(id, req.Reason.Trim(), StaffId, CurrentStaff.Email ?? StaffId, Market), ct);
+
+        return result.Success
+            ? Ok(new { success = true })
+            : result.ErrorCode == "PAYOUT_NOT_FOUND"
+                ? NotFound(new { success = false, error = new { code = result.ErrorCode } })
+                : UnprocessableEntity(new { success = false, error = new { code = result.ErrorCode } });
+    }
+
     /// <summary>Rejects a payout and returns the funds to the driver's available balance.</summary>
     [HttpPost("api/v1/admin/payouts/{id}/reject")]
     public async Task<IActionResult> RejectPayout(string id,
@@ -600,6 +642,8 @@ public class FinanceAdminController : AdminBaseController
 
 public record PaymentRefundRequest(long? Amount, string Reason);
 public record ReplayWebhookRequest(string? EventId);
+public record MarkPayoutPaidRequest(string Reference);
+public record MarkPayoutFailedRequest(string Reason);
 public record MarkReconciledRequest(string Note);
 public record WalletAdjustRequest(string Direction, long Amount, string Reason);
 public record BulkApproveRequest(List<string> Ids);

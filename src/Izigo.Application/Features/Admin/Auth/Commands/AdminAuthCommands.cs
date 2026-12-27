@@ -236,7 +236,7 @@ public class Enroll2FaHandler(IApplicationDbContext db, IAuditService audit)
         if (staff.TwoFaEnabled) return new(null, "ALREADY_ENROLLED");
 
         var secret = Totp.GenerateSecret();
-        var uri    = Totp.GetUri(secret, staff.Email, "Izigo Admin");
+        var uri    = Totp.GetUri(secret, staff.Email, "ZenRide Admin");
         var (plain, hashed) = Totp.GenerateRecoveryCodes();
 
         staff.TwoFaSecret  = secret;

@@ -78,13 +78,14 @@ public class RideCancelRateTests
         var riderId = Guid.NewGuid().ToString();
         var trip = BuildTrip(riderId, JobState.ArrivedAtPickup);
         db.Trips.Add(trip);
+        db.Wallets.Add(new Izigo.Domain.Entities.Wallet { UserId = riderId, Balance = 5_000 });
         await db.SaveChangesAsync();
 
         var handler = new CancelRideHandler(db, FakeServices.Realtime(), FakeServices.Push());
         var result = await handler.Handle(
             new CancelRideCommand(riderId, trip.Id, "rider_cancel", null), CancellationToken.None);
 
-        result.CancellationFee.Should().Be(500);
+        result.CancellationFee.Should().Be(2_000);
         result.Charged.Should().BeTrue();
     }
 

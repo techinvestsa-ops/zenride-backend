@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Izigo.Application.Common.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -5,8 +8,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Izigo.Infrastructure.Services;
 
-// Stores files on the local disk and serves them at /uploads (see Program.cs);
-// swap for Azure Blob / S3 when documents need private, signed access.
+// Stores files on the local disk and serves them at /uploads (see Program.cs).
+// Profile photos are public. Everything else (ID scans, reports) opens only with
+// a link from GetSignedUrl, which expires. Move to Azure Blob / S3 before running
+// more than one API instance: the disk is not shared.
 public class LocalFileStorageService(
     IConfiguration config,
     IHttpContextAccessor httpContext,
@@ -55,9 +60,15 @@ public class LocalFileStorageService(
     /// Absolute URL for a stored file, because the admin dashboard runs on another host.
     /// Accepts a bare key, the "/uploads/…" path UploadAsync returns, or a full URL.
     /// </summary>
-    public string GetSignedUrl(string fileKey, int expiryMinutes = 15)   // no signing for local disk
+    public string GetSignedUrl(string fileKey, int expiryMinutes = 15)
     {
-        var url = PublicUrl(KeyFromReference(fileKey));
+        var key = KeyFromReference(fileKey);
+        var url = PublicUrl(key);
+        if (!IsPublic(key) && !UsesBaseUrl)
+        {
+            var expires = DateTimeOffset.UtcNow.AddMinutes(expiryMinutes).ToUnixTimeSeconds();
+            url = $"{url}?exp={expires}&sig={Sign(config, key, expires)}";
+        }
         if (!url.StartsWith('/'))
             return url;
 
@@ -77,6 +88,31 @@ public class LocalFileStorageService(
     private string PublicUrl(string normalizedKey) =>
         UsesBaseUrl ? $"{_baseUrl}/{normalizedKey}" : $"{UploadsPath}/{normalizedKey}";
 
+    private const string PublicPrefix = "avatars/";
+
+    private static bool IsPublic(string key) => key.StartsWith(PublicPrefix, StringComparison.Ordinal);
+
+    /// <summary>Whether a request for /uploads/{key} may be served.</summary>
+    public static bool MayServe(IConfiguration config, string key, string? exp, string? sig)
+    {
+        if (IsPublic(key)) return true;
+        return long.TryParse(exp, NumberStyles.None, CultureInfo.InvariantCulture, out var expires)
+            && expires >= DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            && sig is not null
+            && CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(sig), Encoding.ASCII.GetBytes(Sign(config, key, expires)));
+    }
+
+    private static string Sign(IConfiguration config, string key, long expires)
+    {
+        var secret = config["Storage:SigningKey"];
+        if (string.IsNullOrWhiteSpace(secret)) secret = config["Jwt:Secret"];
+        if (string.IsNullOrWhiteSpace(secret))
+            throw new InvalidOperationException("Storage:SigningKey or Jwt:Secret is required to sign file links.");
+        return Convert.ToHexString(HMACSHA256.HashData(
+            Encoding.UTF8.GetBytes($"uploads:{secret}"), Encoding.UTF8.GetBytes($"{key}\n{expires}")));
+    }
+
     private bool UsesBaseUrl =>
         _baseUrl.Length > 0
         && !_baseUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase)
@@ -86,7 +122,7 @@ public class LocalFileStorageService(
 
     private string KeyFromReference(string reference)
     {
-        var value = reference.Trim();
+        var value = reference.Trim().Split('?', 2)[0];   // a signed link sent back to us
         if (UsesBaseUrl && value.StartsWith(_baseUrl + "/", StringComparison.OrdinalIgnoreCase))
             return NormalizeKey(value[(_baseUrl.Length + 1)..]);
 

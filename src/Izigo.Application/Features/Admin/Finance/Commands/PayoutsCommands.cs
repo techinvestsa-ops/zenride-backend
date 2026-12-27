@@ -48,6 +48,80 @@ public class ApprovePayoutHandler(IApplicationDbContext db, IAuditService audit)
     }
 }
 
+// ── POST /admin/payouts/{id}/mark-paid and /mark-failed ─────────────────────
+// Money is sent by hand from the company's account. These record what happened;
+// without them an approved payout stayed "processing" for good.
+
+public record MarkPayoutPaidCommand(string PayoutId, string Reference, string StaffId,
+    string StaffName, string Market) : IRequest<FinanceCommandResult>;
+
+public class MarkPayoutPaidHandler(IApplicationDbContext db, IAuditService audit)
+    : IRequestHandler<MarkPayoutPaidCommand, FinanceCommandResult>
+{
+    public async Task<FinanceCommandResult> Handle(MarkPayoutPaidCommand cmd, CancellationToken ct)
+    {
+        var payout = await db.Payouts.FirstOrDefaultAsync(p => p.Id == cmd.PayoutId, ct);
+        if (payout is null) return new(false, "PAYOUT_NOT_FOUND");
+        if (payout.Status == PaymentStatus.Succeeded) return new(true, null);
+        if (payout.Status != PaymentStatus.Processing) return new(false, "PAYOUT_NOT_APPROVED");
+
+        payout.Status            = PaymentStatus.Succeeded;
+        payout.ProviderReference = cmd.Reference;
+        await PayoutAttempts.CloseAsync(db, payout.Id, PaymentStatus.Succeeded, cmd.Reference, null, ct);
+
+        var tx = await db.DriverWalletTransactions
+            .FirstOrDefaultAsync(t => t.ReferenceId == payout.Id && t.Type == "withdrawal", ct);
+        if (tx is not null) tx.Status = PaymentStatus.Succeeded;
+
+        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.PayoutApprove,
+            "Payout", cmd.PayoutId, reason: $"Marked paid, reference {cmd.Reference}",
+            before: new { Status = "Processing" }, after: new { Status = "Succeeded", cmd.Reference },
+            market: cmd.Market, ct: ct);
+        await db.SaveChangesAsync(ct);
+        return new(true, null);
+    }
+}
+
+public record MarkPayoutFailedCommand(string PayoutId, string Reason, string StaffId,
+    string StaffName, string Market) : IRequest<FinanceCommandResult>;
+
+public class MarkPayoutFailedHandler(IApplicationDbContext db, IAuditService audit)
+    : IRequestHandler<MarkPayoutFailedCommand, FinanceCommandResult>
+{
+    public async Task<FinanceCommandResult> Handle(MarkPayoutFailedCommand cmd, CancellationToken ct)
+    {
+        var payout = await db.Payouts.FirstOrDefaultAsync(p => p.Id == cmd.PayoutId, ct);
+        if (payout is null) return new(false, "PAYOUT_NOT_FOUND");
+        if (payout.Status != PaymentStatus.Processing) return new(false, "PAYOUT_NOT_APPROVED");
+
+        payout.Status        = PaymentStatus.Failed;
+        payout.FailureReason = cmd.Reason;
+        await PayoutAttempts.CloseAsync(db, payout.Id, PaymentStatus.Failed, null, cmd.Reason, ct);
+
+        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.PayoutReject,
+            "Payout", cmd.PayoutId, cmd.Reason, new { Status = "Processing" },
+            new { Status = "Failed" }, market: cmd.Market, ct: ct);
+        await db.SaveChangesAsync(ct);
+        return new(true, null);
+    }
+}
+
+file static class PayoutAttempts
+{
+    public static async Task CloseAsync(IApplicationDbContext db, string payoutId, PaymentStatus status,
+        string? reference, string? failure, CancellationToken ct)
+    {
+        var attempt = await db.PayoutAttempts
+            .Where(a => a.PayoutId == payoutId && a.Status == PaymentStatus.Processing)
+            .OrderByDescending(a => a.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        if (attempt is null) return;
+        attempt.Status            = status;
+        attempt.ProviderReference = reference;
+        attempt.FailureReason     = failure;
+    }
+}
+
 // ── POST /admin/payouts/{id}/reject ──────────────────────────────────────────
 // reason. Returns funds to driver's available balance.
 
@@ -61,7 +135,8 @@ public class RejectPayoutHandler(IApplicationDbContext db, IAuditService audit)
     {
         var payout = await db.Payouts.FirstOrDefaultAsync(p => p.Id == cmd.PayoutId, ct);
         if (payout is null) return new(false, "PAYOUT_NOT_FOUND");
-        if (payout.Status != PaymentStatus.Pending) return new(false, "PAYOUT_NOT_PENDING");
+        // A failed transfer can also be given back instead of retried.
+        if (payout.Status is not (PaymentStatus.Pending or PaymentStatus.Failed)) return new(false, "PAYOUT_NOT_PENDING");
 
         var before = new { payout.Status };
         payout.Status          = PaymentStatus.Cancelled;
@@ -147,13 +222,13 @@ public class NetOffCashHandler(IApplicationDbContext db, IAuditService audit)
 
         var before = new { payout.GrossAmount, payout.NetAmount, wallet.PendingCashSettlement };
 
-        // Net off: reduce payout amount by cash owed (up to payout gross)
-        var netOff = Math.Min(wallet.PendingCashSettlement, payout.GrossAmount);
+        // Net off: reduce the payout by the cash owed, up to what would be sent.
+        var netOff = Math.Min(wallet.PendingCashSettlement, payout.NetAmount);
         payout.GrossAmount -= netOff;
         payout.NetAmount   -= netOff;
         wallet.PendingCashSettlement -= netOff;
 
-        if (payout.GrossAmount <= 0)
+        if (payout.NetAmount <= 0)
             payout.Status = PaymentStatus.Succeeded; // fully settled by cash
 
         db.DriverWalletTransactions.Add(new Domain.Entities.DriverWalletTransaction
@@ -172,7 +247,7 @@ public class NetOffCashHandler(IApplicationDbContext db, IAuditService audit)
             before: before, after: new { payout.GrossAmount, wallet.PendingCashSettlement },
             market: cmd.Market, ct: ct);
         await db.SaveChangesAsync(ct);
-        return new(true, null, new { net_off_amount = netOff, remaining_payout = payout.GrossAmount });
+        return new(true, null, new { net_off_amount = netOff, remaining_payout = payout.NetAmount });
     }
 }
 
@@ -182,8 +257,7 @@ public class NetOffCashHandler(IApplicationDbContext db, IAuditService audit)
 public record BulkApprovePayoutsCommand(List<string> Ids, string StaffId, string StaffName,
     string Market) : IRequest<(string JobId, string StatusUrl)>;
 
-public class BulkApprovePayoutsHandler(IApplicationDbContext db, IAuditService audit,
-    IJobDispatcher jobDispatcher)
+public class BulkApprovePayoutsHandler(IApplicationDbContext db, IAuditService audit)
     : IRequestHandler<BulkApprovePayoutsCommand, (string JobId, string StatusUrl)>
 {
     public async Task<(string JobId, string StatusUrl)> Handle(BulkApprovePayoutsCommand cmd, CancellationToken ct)
@@ -191,10 +265,30 @@ public class BulkApprovePayoutsHandler(IApplicationDbContext db, IAuditService a
         var job = new Domain.Entities.BackgroundJob
         {
             Type = "bulk_approve_payouts",
-            Status = "queued",
+            Status = "completed",
+            Progress = 100,
+            CompletedAt = DateTime.UtcNow,
             InitiatedByStaffId = cmd.StaffId
         };
         db.BackgroundJobs.Add(job);
+
+        var payouts = await db.Payouts
+            .Where(p => cmd.Ids.Contains(p.Id) && p.Status == PaymentStatus.Pending)
+            .ToListAsync(ct);
+        foreach (var payout in payouts)
+        {
+            payout.Status     = PaymentStatus.Processing;
+            payout.ApprovedBy = cmd.StaffId;
+            payout.ApprovedAt = DateTime.UtcNow;
+            db.PayoutAttempts.Add(new Domain.Entities.PayoutAttempt
+            {
+                PayoutId = payout.Id, Status = PaymentStatus.Processing
+            });
+        }
+
+        var skipped = cmd.Ids.Except(payouts.Select(p => p.Id)).ToList();
+        if (skipped.Count > 0)
+            job.Error = $"Not pending, left unchanged: {string.Join(", ", skipped)}";
 
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.PayoutApprove,
             "Payout", "bulk", reason: $"Bulk approve {cmd.Ids.Count} payouts",
@@ -202,7 +296,6 @@ public class BulkApprovePayoutsHandler(IApplicationDbContext db, IAuditService a
             market: cmd.Market, ct: ct);
 
         await db.SaveChangesAsync(ct);
-        jobDispatcher.Enqueue(job.Id, job.Type);
         return (job.Id, $"/api/v1/admin/jobs/{job.Id}");
     }
 }

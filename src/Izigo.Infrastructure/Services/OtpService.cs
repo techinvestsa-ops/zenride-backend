@@ -16,12 +16,10 @@ public class OtpService(
     IOptions<OtpSettings> otpOptions,
     ILogger<OtpService> logger) : IOtpService
 {
-    private static readonly Random Rng = new();
-
     public async Task<string> GenerateAndSendAsync(
         string identifier, string purpose, CancellationToken ct = default)
     {
-        var code = Rng.Next(100_000, 999_999).ToString();
+        var code = System.Security.Cryptography.RandomNumberGenerator.GetInt32(100_000, 1_000_000).ToString();
 
         try
         {

@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Promotions.Dtos;
 using Izigo.Domain.Entities;
@@ -112,11 +113,12 @@ public class RedeemReferralHandler(IApplicationDbContext db)
         user.ReferredByUserId = referrer.Id;
 
         // Credit bonus to new user's wallet
-        const long BonusAmount = 1_000;
+        const long BonusAmount = 10_000;
+        var currency = await MarketMoney.CurrencyAsync(db, ct);
         var wallet = await db.Wallets.FirstOrDefaultAsync(w => w.UserId == cmd.UserId, ct);
         if (wallet == null)
         {
-            wallet = new Wallet { UserId = cmd.UserId };
+            wallet = new Wallet { UserId = cmd.UserId, Currency = currency };
             db.Wallets.Add(wallet);
         }
 
@@ -134,7 +136,7 @@ public class RedeemReferralHandler(IApplicationDbContext db)
 
         await db.SaveChangesAsync(ct);
 
-        return new ReferralRedeemDto(true, BonusAmount, "XOF",
-            $"You received {BonusAmount} XOF for joining with a referral code.");
+        return new ReferralRedeemDto(true, BonusAmount, currency,
+            $"You received {BonusAmount:N0} {currency} for joining with a referral code.");
     }
 }

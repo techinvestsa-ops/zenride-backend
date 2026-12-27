@@ -302,7 +302,7 @@ public class ArrivedDropoffHandler(IApplicationDbContext db, IRealtimeService re
             await realtime.PublishToUserAsync(trip.RiderId, "ride.status_changed",
                 new RideStatusChangedEvent(trip.Id, "arrived_at_dropoff", null, null, null, DateTime.UtcNow), ct);
 
-            var amount = $"{trip.FareGross:N0} {trip.Currency}";
+            var amount = $"{trip.FareGross + trip.FareWaiting + trip.FareServiceFee - trip.FareDiscount:N0} {trip.Currency}";
             await JobNotify.PushRiderAsync(db, push, trip.RiderId,
                 title: "You've arrived",
                 body:  trip.PaymentMethod == PaymentMethod.Cash
@@ -374,6 +374,7 @@ public class CompleteJobHandler(
                 $"CONFLICT: Cannot complete — job is in state '{trip.JobState}'.");
 
         var commission = await db.CommissionConfigs
+            .Where(c => c.Market == trip.Market && c.EffectiveFrom <= DateTime.UtcNow)
             .OrderByDescending(c => c.EffectiveFrom)
             .FirstOrDefaultAsync(ct);
 
@@ -489,7 +490,7 @@ public class CompleteJobHandler(
 
             await JobNotify.PushRiderAsync(db, push, trip.RiderId,
                 title: "Trip completed",
-                body:  "Thank you for riding with Izigo",
+                body:  "Thank you for riding with ZenRide",
                 tripId: trip.Id, ct);
         }
 
@@ -505,7 +506,8 @@ public class CompleteJobHandler(
 
 public record CancelJobCommand(string DriverId, string TripId, string? Reason) : IRequest;
 
-public class CancelJobHandler(IApplicationDbContext db, IRealtimeService realtime, IPushService push)
+public class CancelJobHandler(IApplicationDbContext db, IRealtimeService realtime, IPushService push,
+    IJobDispatcher jobDispatcher)
     : IRequestHandler<CancelJobCommand>
 {
     public async Task Handle(CancelJobCommand cmd, CancellationToken ct)
@@ -516,6 +518,16 @@ public class CancelJobHandler(IApplicationDbContext db, IRealtimeService realtim
 
         if (RideProjector.IsTerminal(trip.JobState))
             throw new InvalidOperationException("CONFLICT: Job is already in a terminal state.");
+
+        // On the way to pickup the rider still needs a ride: search again for them
+        // rather than making them book from scratch. After arrival a cancel usually
+        // means the rider never came, so that one ends the trip.
+        if (trip.Vertical == Vertical.Ride && trip.RiderId != null &&
+            trip.JobState is (JobState.Accepted or JobState.EnRouteToPickup))
+        {
+            await FindAnotherDriverAsync(trip, cmd, ct);
+            return;
+        }
 
         trip.JobState               = JobState.CancelledByDriver;
         trip.CancellationReasonCode = cmd.Reason;
@@ -551,11 +563,49 @@ public class CancelJobHandler(IApplicationDbContext db, IRealtimeService realtim
                     new RideStatusChangedEvent(trip.Id, "cancelled", null, null, null, DateTime.UtcNow), ct);
 
                 await JobNotify.PushRiderAsync(db, push, trip.RiderId,
-                    title: "Driver cancelled",
-                    body:  "We'll find you another driver",
+                    title: "Trip cancelled",
+                    body:  "Your driver ended the trip. Contact support if you need help.",
                     tripId: trip.Id, ct);
             }
         }
+    }
+
+    private async Task FindAnotherDriverAsync(Domain.Entities.Trip trip, CancelJobCommand cmd, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        trip.JobState    = JobState.Broadcasting;
+        trip.DriverId    = null;
+        trip.AssignedAt  = null;
+        trip.ArrivedAt   = null;
+        trip.FareWaiting = 0;
+
+        // RejectedByDriver keeps dispatch from offering the trip to them again.
+        db.TripStateHistories.Add(new Domain.Entities.TripStateHistory
+        {
+            TripId = trip.Id, State = JobState.RejectedByDriver,
+            OccurredAt = now, Actor = "driver", ActorId = cmd.DriverId,
+        });
+        db.TripStateHistories.Add(new Domain.Entities.TripStateHistory
+        {
+            TripId = trip.Id, State = JobState.Broadcasting, OccurredAt = now, Actor = "system",
+        });
+
+        var dp = await db.DriverProfiles.FirstOrDefaultAsync(d => d.UserId == cmd.DriverId, ct);
+        if (dp != null)
+            dp.CancellationRate = Math.Min(1m, dp.CancellationRate + 0.01m);
+
+        var dispatchJob = new Domain.Entities.BackgroundJob { Type = $"dispatch:{trip.Id}", Status = "queued" };
+        db.BackgroundJobs.Add(dispatchJob);
+        await db.SaveChangesAsync(ct);
+        jobDispatcher.Enqueue(dispatchJob.Id, dispatchJob.Type);
+
+        await AdminRealtimeNotify.JobStateChangedAsync(realtime, trip, ct);
+        await realtime.PublishToUserAsync(trip.RiderId!, "ride.status_changed",
+            new RideStatusChangedEvent(trip.Id, "searching", null, null, null, now), ct);
+        await JobNotify.PushRiderAsync(db, push, trip.RiderId!,
+            title: "Your driver cancelled",
+            body:  "We're finding you another driver now",
+            tripId: trip.Id, ct);
     }
 }
 
@@ -733,12 +783,19 @@ file static class JobNotify
             .Select(d => d.FcmToken!)
             .FirstOrDefaultAsync(ct);
 
-        if (token != null)
-            await push.SendAsync(token, title, body,
-                type:     "ride.status_changed",
-                entityId: tripId,
-                deepLink: $"izigo://ride/{tripId}",
-                ct:       ct);
+        if (token == null) return;
+
+        // Deliveries run on trips too, but the sender opens the package.
+        var trip = await db.Trips.FirstOrDefaultAsync(t => t.Id == tripId, ct);
+        var package = trip?.Vertical == Vertical.Package
+            ? await Packages.Helpers.PackageTripSync.FindByTripAsync(db, trip, ct)
+            : null;
+
+        await push.SendAsync(token, title, body,
+            type:     package == null ? "ride.status_changed" : "package.status_changed",
+            entityId: package?.Id ?? tripId,
+            deepLink: package == null ? $"izigo://ride/{tripId}" : $"izigo://package/{package.Id}",
+            ct:       ct);
     }
 
     public static string? MaskPhone(string? phone)

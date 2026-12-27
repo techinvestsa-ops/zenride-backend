@@ -95,10 +95,14 @@ public class PaymentsController : BaseController
     {
         using var reader = new StreamReader(Request.Body);
         var rawPayload = await reader.ReadToEndAsync();
-        var signature = Request.Headers["X-Signature"].FirstOrDefault()
-                     ?? Request.Headers["x-cinetpay-signature"].FirstOrDefault();
+        var signature = Request.Headers["Wave-Signature"].FirstOrDefault();
 
         await Mediator.Send(new HandleWebhookCommand(gateway, rawPayload, signature));
         return Ok(new { received = true });
     }
+
+    /// <summary>CinetPay opens the notification URL to check that it answers.</summary>
+    [AllowAnonymous]
+    [HttpGet("webhooks/{gateway}")]
+    public IActionResult PingWebhook(string gateway) => Ok(new { ready = true });
 }

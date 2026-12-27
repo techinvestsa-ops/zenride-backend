@@ -181,13 +181,22 @@ public class WithdrawHandler(IApplicationDbContext db, IRealtimeService realtime
         };
 
         db.WalletTransactions.Add(tx);
+
+        // Nothing pays riders out automatically, so ops get a ticket in the same
+        // save; without it the money left the wallet and nobody knew.
+        db.SupportTickets.Add(new SupportTicket
+        {
+            UserId      = cmd.UserId,
+            UserRole    = "rider",
+            Category    = "wallet_withdrawal",
+            Description = $"Pay out {req.Amount:N0} {wallet.Currency} to {payMethod.Label}. Wallet transaction {tx.Id}.",
+            Reference   = $"TKT-{Guid.CreateVersion7():N}"[..12],
+        });
         await db.SaveChangesAsync(ct);
 
         // wallet.balance_changed → rider's private channel
         await realtime.PublishToUserAsync(cmd.UserId, "wallet.balance_changed",
             new WalletBalanceChangedEvent(wallet.Balance, -req.Amount, tx.Id), ct);
-
-        // TODO: trigger payout via gateway in background job
 
         return new WalletTransactionDto(tx.Id, "withdrawal",
             tx.Amount, tx.BalanceAfter, tx.Title,

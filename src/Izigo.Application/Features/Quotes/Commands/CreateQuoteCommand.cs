@@ -62,7 +62,7 @@ public class CreateQuoteHandler(
 
         var config = await db.PlatformConfigs.FirstOrDefaultAsync(ct);
         var market = string.IsNullOrWhiteSpace(config?.Market) ? "ci" : config!.Market;
-        var currency = string.IsNullOrWhiteSpace(config?.Currency) ? "XOF" : config!.Currency;
+        var currency = string.IsNullOrWhiteSpace(config?.Currency) ? MarketMoney.DefaultCurrency : config!.Currency;
         var paymentMethods = DefaultPaymentMethods;
 
         var fareRules = await db.FareRules

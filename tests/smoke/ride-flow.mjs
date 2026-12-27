@@ -5,7 +5,7 @@
 //
 //   node tests/smoke/ride-flow.mjs \
 //     --api https://zenride-api-tisa.azurewebsites.net \
-//     --rider +2250700000001 --driver +2250700000002
+//     --rider +224620000001 --driver +224620000002
 //
 // Needs: Node 18+, a rider account and a KYC-approved driver account on that
 // server, and Otp__ExposeDevCode=true on that server only (never production),
@@ -22,8 +22,8 @@ if (!API || !RIDER || !DRIVER) {
   process.exit(2);
 }
 
-const PICKUP = { label: 'Plateau (smoke test)', lat: 5.3236, lng: -4.0205 };
-const DROPOFF = { label: 'Cocody (smoke test)', lat: 5.36, lng: -3.99 };
+const PICKUP = { label: 'Kaloum (smoke test)', lat: 9.5092, lng: -13.7122 };
+const DROPOFF = { label: 'Dixinn (smoke test)', lat: 9.537, lng: -13.6773 };
 const started = Date.now();
 
 async function call(method, path, token, body, headers = {}) {

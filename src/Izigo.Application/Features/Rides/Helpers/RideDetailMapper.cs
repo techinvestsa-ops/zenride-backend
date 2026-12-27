@@ -13,7 +13,7 @@ public static class RideDetailMapper
     public static async Task<RideDetailDto> BuildAsync(
         Trip trip, IApplicationDbContext db, CancellationToken ct,
         string shareBaseUrl = "https://izigo.app/t/",
-        long cancellationFee = 500)
+        long cancellationFee = 2_000)
     {
         RideDriverDto? driverDto = null;
 
@@ -56,12 +56,14 @@ public static class RideDetailMapper
         var actions = new RideActionsDto(
             CanCancel: !isFinal &&
                        trip.JobState != JobState.PickedUp &&
-                       trip.JobState != JobState.EnRouteToDropoff,
-            CancellationFee: cancellationFee,
+                       trip.JobState != JobState.EnRouteToDropoff &&
+                       trip.JobState != JobState.ArrivedAtDropoff,
+            CancellationFee: fareRule?.CancellationFee ?? cancellationFee,
             CanChangeDestination: trip.JobState is
                 JobState.PickedUp or JobState.EnRouteToDropoff,
             CanChat: !isFinal && trip.DriverId != null,
-            CanCall: !isFinal && trip.DriverId != null);
+            // No call provider is connected yet (see InitiateMaskedCallHandler).
+            CanCall: false);
 
         return new RideDetailDto(
             TripId: trip.Id,

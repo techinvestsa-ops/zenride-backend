@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Izigo.Application.Common.Exceptions;
 using Izigo.Application.Common.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace Izigo.Api.Middleware;
 
@@ -33,6 +34,9 @@ public class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionMiddlewa
             ArgumentException e => (HttpStatusCode.UnprocessableEntity, "VALIDATION_ERROR", e.Message),
             MapsUnavailableException e => (HttpStatusCode.ServiceUnavailable, "MAPS_UNAVAILABLE", e.Message),
             SmsUnavailableException e => (HttpStatusCode.ServiceUnavailable, "SMS_UNAVAILABLE", e.Message),
+            PaymentUnavailableException e => (HttpStatusCode.ServiceUnavailable, "PAYMENT_UNAVAILABLE", e.Message),
+            DbUpdateConcurrencyException => (HttpStatusCode.Conflict, "CONFLICT",
+                "This was just updated by someone else. Please try again."),
             _ => (HttpStatusCode.InternalServerError, "SERVER_ERROR", "An unexpected error occurred.")
         };
 

@@ -11,7 +11,7 @@ public class PlatformConfig : BaseEntity
     public string Market { get; set; } = "ci";   // ci | ng
 
     // App identity
-    public string Currency { get; set; } = "XOF";
+    public string Currency { get; set; } = "GNF";
     public string CurrencySymbol { get; set; } = "F CFA";
     public string Country { get; set; } = "CI";
     public decimal DefaultMapCenterLat { get; set; } = 5.3599m;

@@ -25,7 +25,7 @@ public class GetDriverStatusHandler(IApplicationDbContext db)
             ?? throw new KeyNotFoundException("Driver not found.");
 
         var cashSettlement = (await DriverWallets.FindAsync(db, dp, ct))?.PendingCashSettlement ?? 0;
-        const long CashCap = 10_000;   // configurable per market
+        var cashCap = await MarketMoney.CashCapAsync(db, ct);
 
         return new DriverStatusDto(
             IsOnline: dp.IsOnline,
@@ -33,7 +33,7 @@ public class GetDriverStatusHandler(IApplicationDbContext db)
             OnboardingComplete: dp.OnboardingComplete,
             VerticalsAllowed: dp.VerticalsAllowed.Select(v => v.ToString().ToLower()).ToArray(),
             PendingCashSettlement: cashSettlement,
-            CashCapBlocked: cashSettlement >= CashCap);
+            CashCapBlocked: cashSettlement >= cashCap);
     }
 }
 
@@ -78,7 +78,7 @@ public class GetDriverHomeHandler(IApplicationDbContext db)
             KycStatus: dp.KycStatus.ToString().ToLower(),
             Today: new DriverTodaySummaryDto(
                 tripsToday, earningsToday,
-                dp.OnlineSecondsToday / 60, "XOF"),
+                dp.OnlineSecondsToday / 60, await MarketMoney.CurrencyAsync(db, ct)),
             ActiveJob: activeJob);
     }
 }

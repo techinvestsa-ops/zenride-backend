@@ -37,7 +37,7 @@ public class Trip : AuditableEntity
     public long FareServiceFee { get; set; }
     public long FareDiscount { get; set; }
     public long FareTip { get; set; }
-    public string Currency { get; set; } = "XOF";
+    public string Currency { get; set; } = "GNF";
     public bool FareIsFinal { get; set; }
 
     public decimal CommissionRate { get; set; }
@@ -112,7 +112,7 @@ public class Quote : BaseEntity
     public decimal SurgeMultiplier { get; set; } = 1.0m;
     public string? SurgeReason { get; set; }
     public string? PromoCode { get; set; }
-    public string Currency { get; set; } = "XOF";
+    public string Currency { get; set; } = "GNF";
     public DateTime ExpiresAt { get; set; }
     public bool IsUsed { get; set; }
 }
@@ -135,7 +135,7 @@ public class CoRideListing : AuditableEntity
     public long TripFare { get; set; }
     public long PricePerSeat { get; set; }
     public long ServiceFee { get; set; }
-    public string Currency { get; set; } = "XOF";
+    public string Currency { get; set; } = "GNF";
     public bool IsEco { get; set; }
     public bool IsRecurring { get; set; }
     public string Status { get; set; } = "open";
@@ -158,7 +158,7 @@ public class CoRideBooking : AuditableEntity
     public long ServiceFee { get; set; }
     public long PromoDiscount { get; set; }
     public long Total { get; set; }
-    public string Currency { get; set; } = "XOF";
+    public string Currency { get; set; } = "GNF";
     public CoRideBookingStatus Status { get; set; } = CoRideBookingStatus.Upcoming;
     public PaymentMethod PaymentMethod { get; set; }
     public string? PaymentId { get; set; }
@@ -207,7 +207,7 @@ public class Package : AuditableEntity
     public string? FailedDeliveryReason { get; set; }
 
     public long FareTotal { get; set; }
-    public string Currency { get; set; } = "XOF";
+    public string Currency { get; set; } = "GNF";
     public PaymentMethod PaymentMethod { get; set; }
     public string? PaymentId { get; set; }
     public string Market { get; set; } = string.Empty;

@@ -6,20 +6,32 @@ using Izigo.Domain.Entities;
 using Izigo.Domain.Enums;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Izigo.Application.Features.Safety.Commands;
 
 // ── POST /safety/sos ──────────────────────────────────────────────────────────
 
+internal static class SosNumber
+{
+    /// <summary>The number set in the dashboard, else the local police line.</summary>
+    public static async Task<string> ForAsync(IApplicationDbContext db, string market, CancellationToken ct)
+    {
+        var configured = await db.PlatformConfigs.Where(c => c.Market == market)
+            .Select(c => c.SosPhone).FirstOrDefaultAsync(ct);
+        if (!string.IsNullOrWhiteSpace(configured)) return configured;
+        return market == "ng" ? "112" : "117";   // Nigeria : Guinea
+    }
+}
+
 public record TriggerSosCommand(string UserId, TriggerSosRequest Request)
     : IRequest<SosDto>;
 
-public class TriggerSosHandler(IApplicationDbContext db, IRealtimeService realtime, IPushService push)
+public class TriggerSosHandler(IApplicationDbContext db, IRealtimeService realtime, ISmsService sms,
+    ILogger<TriggerSosHandler> logger)
     : IRequestHandler<TriggerSosCommand, SosDto>
 {
-    private const string EmergencyNumber = "+225 1717";
-
     public async Task<SosDto> Handle(TriggerSosCommand cmd, CancellationToken ct)
     {
         var req = cmd.Request;
@@ -66,29 +78,30 @@ public class TriggerSosHandler(IApplicationDbContext db, IRealtimeService realti
             raised_at   = incident.CreatedAt
         }, ct);
 
-        // Notify emergency contacts via push notification
-        var contacts = await db.EmergencyContacts
-            .Where(c => c.UserId == cmd.UserId)
-            .Select(c => c.UserId)
-            .ToListAsync(ct);
-
-        if (contacts.Count > 0)
+        // Text the emergency contacts. They are phone numbers, not app users, and
+        // the caller's own phone must stay quiet: it may be in someone else's sight.
+        var name = await db.Users.Where(u => u.Id == cmd.UserId)
+            .Select(u => u.FirstName).FirstOrDefaultAsync(ct);
+        var phones = await db.EmergencyContacts
+            .Where(c => c.UserId == cmd.UserId && c.Phone != "")
+            .Select(c => c.Phone).Distinct().Take(5).ToListAsync(ct);
+        var where = FormattableString.Invariant($"https://maps.google.com/?q={req.Lat},{req.Lng}");
+        await Task.WhenAll(phones.Select(async phone =>
         {
-            var tokens = await db.UserDevices
-                .Where(d => contacts.Contains(d.UserId) && d.FcmToken != null)
-                .Select(d => d.FcmToken!)
-                .Distinct().ToListAsync(ct);
-
-            if (tokens.Count > 0)
-                await push.SendBatchAsync(tokens,
-                    "Emergency SOS Alert",
-                    "A contact has triggered an SOS emergency alert.",
-                    "sos_alert", ct: ct);
-        }
+            try
+            {
+                await sms.SendAsync(phone, $"ZenRide SOS: {name} a besoin d'aide / needs help. {where}", ct);
+            }
+            catch (Exception ex)
+            {
+                // The incident is already with the operations team; keep going.
+                logger.LogError(ex, "SOS {IncidentId}: could not text an emergency contact", incident.Id);
+            }
+        }));
 
         return new SosDto(incident.Id, incident.Status.ToString().ToLower(),
             incident.Source, (double)incident.Lat, (double)incident.Lng,
-            incident.TripId, EmergencyNumber, incident.CreatedAt);
+            incident.TripId, await SosNumber.ForAsync(db, incident.Market, ct), incident.CreatedAt);
     }
 }
 
@@ -99,8 +112,6 @@ public record ResolveSosCommand(string UserId, string SosId) : IRequest<SosDto>;
 public class ResolveSosHandler(IApplicationDbContext db)
     : IRequestHandler<ResolveSosCommand, SosDto>
 {
-    private const string EmergencyNumber = "+225 1717";
-
     public async Task<SosDto> Handle(ResolveSosCommand cmd, CancellationToken ct)
     {
         var incident = await db.SosIncidents
@@ -116,7 +127,7 @@ public class ResolveSosHandler(IApplicationDbContext db)
 
         return new SosDto(incident.Id, incident.Status.ToString().ToLower(),
             incident.Source, (double)incident.Lat, (double)incident.Lng,
-            incident.TripId, EmergencyNumber, incident.CreatedAt);
+            incident.TripId, await SosNumber.ForAsync(db, incident.Market, ct), incident.CreatedAt);
     }
 }
 

@@ -22,6 +22,7 @@ public class ForgotPasswordHandler(
     public async Task<ForgotPasswordDto> Handle(ForgotPasswordCommand req, CancellationToken ct)
     {
         var expiry = otpOptions.Value.PasswordResetExpirySeconds;
+        var maxPerHour = otpOptions.Value.MaxPerHour;
 
         if (!Enum.TryParse<UserRole>(req.Role, true, out var role))
             throw new ArgumentException("VALIDATION_ERROR: Invalid role.");
@@ -34,6 +35,13 @@ public class ForgotPasswordHandler(
 
         // Always 200 — never reveal whether the identifier exists
         if (user == null)
+            return new ForgotPasswordDto(Guid.CreateVersion7().ToString("N"), expiry);
+
+        // Each code is an SMS we pay for. Same answer as an unknown number, so
+        // the limit does not reveal which numbers have accounts.
+        var recent = await db.OtpRecords.CountAsync(o =>
+            o.Identifier == user.Phone && o.CreatedAt > DateTime.UtcNow.AddHours(-1), ct);
+        if (recent >= maxPerHour)
             return new ForgotPasswordDto(Guid.CreateVersion7().ToString("N"), expiry);
 
         var existing = await db.OtpRecords
@@ -73,16 +81,7 @@ public class VerifyResetCodeHandler(IApplicationDbContext db)
                 o.OtpToken == req.ResetToken && !o.IsUsed && o.ExpiresAt > DateTime.UtcNow, ct)
             ?? throw new KeyNotFoundException("Reset token invalid or expired.");
 
-        var valid = string.Equals(
-            record.CodeHash, RequestOtpHandler.HashCode(req.Code),
-            StringComparison.OrdinalIgnoreCase);
-
-        if (!valid)
-        {
-            record.AttemptCount++;
-            await db.SaveChangesAsync(ct);
-            throw new ArgumentException("VALIDATION_ERROR: Invalid code.");
-        }
+        await ResetCodes.CheckAsync(db, record, req.Code, ct);
 
         return new VerifyResetCodeDto(true);
     }
@@ -111,9 +110,7 @@ public class ResetPasswordHandler(IApplicationDbContext db, IPasswordHasher hash
                 o.OtpToken == req.ResetToken && !o.IsUsed && o.ExpiresAt > DateTime.UtcNow, ct)
             ?? throw new KeyNotFoundException("Reset token invalid or expired.");
 
-        if (!string.Equals(record.CodeHash, RequestOtpHandler.HashCode(req.Code),
-                StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("VALIDATION_ERROR: Invalid code.");
+        await ResetCodes.CheckAsync(db, record, req.Code, ct);
 
         var role = Enum.Parse<UserRole>(record.Role!, true);
         var user = await db.Users
@@ -129,6 +126,25 @@ public class ResetPasswordHandler(IApplicationDbContext db, IPasswordHasher hash
         foreach (var t in tokens) t.IsRevoked = true;
 
         await db.SaveChangesAsync(ct);
+    }
+}
+
+/// <summary>Both reset steps take the code, so both count wrong guesses against the same limit.</summary>
+file static class ResetCodes
+{
+    private const int MaxAttempts = 5;
+
+    public static async Task CheckAsync(IApplicationDbContext db, OtpRecord record, string code, CancellationToken ct)
+    {
+        if (record.AttemptCount >= MaxAttempts)
+            throw new InvalidOperationException("CONFLICT: Too many incorrect attempts. Request a new code.");
+
+        if (string.Equals(record.CodeHash, RequestOtpHandler.HashCode(code), StringComparison.OrdinalIgnoreCase))
+            return;
+
+        record.AttemptCount++;
+        await db.SaveChangesAsync(ct);
+        throw new ArgumentException("VALIDATION_ERROR: Invalid code.");
     }
 }
 
@@ -157,7 +173,8 @@ public class ChangePasswordHandler(IApplicationDbContext db, IPasswordHasher has
 
         if (string.IsNullOrWhiteSpace(user.PasswordHash) ||
             !hasher.Verify(req.CurrentPassword, user.PasswordHash))
-            throw new UnauthorizedAccessException("Current password is incorrect.");
+            // Not a 401: the apps would treat that as an expired session.
+            throw new ArgumentException("VALIDATION_ERROR: Current password is incorrect.");
 
         user.PasswordHash = hasher.Hash(req.Password);
         await db.SaveChangesAsync(ct);

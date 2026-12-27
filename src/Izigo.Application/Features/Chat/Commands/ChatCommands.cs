@@ -186,12 +186,9 @@ public class InitiateMaskedCallHandler(IApplicationDbContext db)
                 (t.RiderId == cmd.UserId || t.DriverId == cmd.UserId), ct)
             ?? throw new KeyNotFoundException("Trip not found or access denied.");
 
-        // TODO: create a masked call session via Twilio/Africa's Talking proxy
-        var token = Guid.CreateVersion7().ToString("N")[..12].ToUpper();
-
-        return new MaskedCallDto(
-            Token:         token,
-            MaskedNumber:  "+225 XX XX XX XX",   // replaced by proxy number in production
-            ExpiresInSec:  300);
+        // Needs a number-masking provider (Twilio, Africa's Talking). Until one is
+        // connected, say so: a placeholder number would be dialled for real.
+        throw new InvalidOperationException(
+            "CONFLICT: Calls are not available yet. Please use the in-app chat.");
     }
 }

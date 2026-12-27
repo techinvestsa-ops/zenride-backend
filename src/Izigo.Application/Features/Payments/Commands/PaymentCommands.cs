@@ -1,5 +1,6 @@
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Payments.Dtos;
+using Izigo.Application.Features.Payments.Helpers;
 using Izigo.Domain.Entities;
 using Izigo.Domain.Enums;
 using MediatR;
@@ -119,6 +120,10 @@ public class CreatePaymentIntentHandler(IApplicationDbContext db, IPaymentGatewa
         if (!Enum.TryParse<PaymentMethod>(req.Method.Replace("_", ""), true, out var method))
             throw new ArgumentException("VALIDATION_ERROR: Invalid payment method.");
 
+        // A top-up brings money in from outside; cash or the wallet itself cannot.
+        if (req.Purpose == "topup" && method is (PaymentMethod.Cash or PaymentMethod.Wallet))
+            throw new ArgumentException("VALIDATION_ERROR: Top up with mobile money or a card.");
+
         // Idempotency: return existing intent for same key
         if (req.IdempotencyKey != null)
         {
@@ -143,22 +148,37 @@ public class CreatePaymentIntentHandler(IApplicationDbContext db, IPaymentGatewa
             Market          = "ci",
         };
 
+        // Set before calling out: the webhook can arrive before the call returns.
+        payment.Gateway = req.Method switch
+        {
+            "wave"             => "wave",
+            "cash" or "wallet" => "internal",
+            _                  => "cinetpay"
+        };
+
         db.Payments.Add(payment);
         await db.SaveChangesAsync(ct);
 
-        var result = await gateway.InitiateAsync(
-            payment.Id, req.Amount, req.Currency,
-            req.Method, req.Phone, returnUrl: null, ct);
+        PaymentInitResult result;
+        try
+        {
+            result = await gateway.InitiateAsync(
+                payment.Id, req.Amount, req.Currency,
+                req.Method, req.Phone, returnUrl: null, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Free the key, or a retry would be handed this dead payment.
+            payment.Status         = Domain.Enums.PaymentStatus.Failed;
+            payment.FailureReason  = ex.Message;
+            payment.IdempotencyKey = null;
+            await db.SaveChangesAsync(ct);
+            throw;
+        }
 
         payment.Status       = result.Status == "succeeded"
                                ? Domain.Enums.PaymentStatus.Succeeded
                                : Domain.Enums.PaymentStatus.Processing;
-        payment.Gateway      = req.Method switch
-        {
-            "wave"              => "wave",
-            "cash" or "wallet"  => "internal",
-            _                   => "cinetpay"
-        };
         payment.CheckoutUrl  = result.CheckoutUrl;
         payment.UssdCode     = result.UssdCode;
         payment.DeepLink     = result.DeepLink;
@@ -208,119 +228,33 @@ public class HandleWebhookHandler(IApplicationDbContext db, IPaymentGateway gate
         if (!gateway.VerifyWebhookSignature(cmd.Gateway, cmd.RawPayload, cmd.Signature))
             throw new UnauthorizedAccessException("FORBIDDEN: Invalid webhook signature.");
 
-        using var doc = System.Text.Json.JsonDocument.Parse(cmd.RawPayload);
-        var root = doc.RootElement;
+        var evt = await PaymentSettlement.ReadAsync(gateway, cmd.Gateway, cmd.RawPayload, ct)
+            ?? throw new KeyNotFoundException("Unknown payment gateway.");
 
-        // Gateway-specific payload parsing
-        var (gatewayRef, statusStr, succeeded, eventId) = cmd.Gateway.ToLower() switch
-        {
-            "cinetpay" => ParseCinetPay(root),
-            "wave"     => ParseWave(root),
-            _          => ParseGeneric(root)
-        };
+        // Gateways resend events; the same one is only handled once.
+        if (await db.WebhookEvents.AnyAsync(e => e.EventId == evt.EventId && e.IsProcessed, ct))
+            return;
 
-        // Idempotency: skip if this exact webhook event was already processed
-        if (eventId != null)
-        {
-            var already = await db.WebhookEvents
-                .AnyAsync(e => e.EventId == eventId && e.IsProcessed, ct);
-            if (already) return;
-        }
+        // Only our own payment id counts, and only for the gateway it was sent to.
+        var gatewayName = cmd.Gateway.ToLowerInvariant();
+        var payment = evt.PaymentRef is null
+            ? null
+            : await db.Payments.FirstOrDefaultAsync(p => p.Id == evt.PaymentRef && p.Gateway == gatewayName, ct);
 
-        var webhookEvent = new WebhookEvent
+        db.WebhookEvents.Add(new WebhookEvent
         {
-            PaymentId   = gatewayRef ?? "unknown",
-            Gateway     = cmd.Gateway,
-            EventId     = eventId ?? Guid.CreateVersion7().ToString("N"),
-            EventType   = statusStr ?? "unknown",
+            PaymentId   = payment?.Id ?? evt.PaymentRef ?? "unknown",
+            Gateway     = gatewayName,
+            EventId     = evt.EventId,
+            EventType   = evt.EventType,
             RawPayload  = cmd.RawPayload,
-            IsProcessed = false,
-        };
-        db.WebhookEvents.Add(webhookEvent);
+            IsProcessed = true,
+            ProcessedAt = DateTime.UtcNow,
+        });
 
-        if (gatewayRef != null)
-        {
-            var payment = await db.Payments
-                .FirstOrDefaultAsync(p => p.Id == gatewayRef ||
-                                          p.GatewayReference == gatewayRef, ct);
+        if (payment != null)
+            await PaymentSettlement.ApplyAsync(db, payment, evt, gatewayName, ct);
 
-            if (payment != null && payment.Status != Domain.Enums.PaymentStatus.Succeeded)
-            {
-                payment.Status           = succeeded
-                    ? Domain.Enums.PaymentStatus.Succeeded
-                    : Domain.Enums.PaymentStatus.Failed;
-                payment.GatewayReference = gatewayRef;
-                webhookEvent.PaymentId   = payment.Id;
-
-                if (succeeded && payment.Purpose == "topup")
-                {
-                    var wallet = await db.Wallets
-                        .FirstOrDefaultAsync(w => w.UserId == payment.UserId, ct);
-
-                    if (wallet != null)
-                    {
-                        wallet.Balance += payment.Amount;
-                        db.WalletTransactions.Add(new WalletTransaction
-                        {
-                            WalletId     = wallet.Id,
-                            Type         = Domain.Enums.WalletTransactionType.Topup,
-                            Amount       = payment.Amount,
-                            BalanceAfter = wallet.Balance,
-                            Title        = "Top-up",
-                            Subtitle     = $"via {cmd.Gateway}",
-                            ReferenceId  = payment.Id,
-                            Status       = Domain.Enums.PaymentStatus.Succeeded,
-                        });
-                    }
-                }
-            }
-        }
-
-        webhookEvent.IsProcessed = true;
-        webhookEvent.ProcessedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-    }
-
-    // ── Gateway-specific parsers ──────────────────────────────────────────────
-
-    // CinetPay webhook fields: cpm_trans_id, cpm_result ("00" = ok), cpm_trans_status ("ACCEPTED")
-    private static (string? Ref, string? Status, bool Succeeded, string? EventId)
-        ParseCinetPay(System.Text.Json.JsonElement root)
-    {
-        var transId   = root.TryGetProperty("cpm_trans_id", out var t) ? t.GetString() : null;
-        var result    = root.TryGetProperty("cpm_result", out var r) ? r.GetString() : null;
-        var status    = root.TryGetProperty("cpm_trans_status", out var s) ? s.GetString() : null;
-        var succeeded = result == "00" && status == "ACCEPTED";
-        return (transId, status, succeeded, transId);   // transId is the event idempotency key
-    }
-
-    // Wave webhook fields: data.client_reference, data.checkout_status ("complete")
-    private static (string? Ref, string? Status, bool Succeeded, string? EventId)
-        ParseWave(System.Text.Json.JsonElement root)
-    {
-        var data      = root.TryGetProperty("data", out var d) ? d : default;
-        var clientRef = data.ValueKind != System.Text.Json.JsonValueKind.Undefined &&
-                        data.TryGetProperty("client_reference", out var cr)
-                        ? cr.GetString() : null;
-        var status    = data.ValueKind != System.Text.Json.JsonValueKind.Undefined &&
-                        data.TryGetProperty("checkout_status", out var cs)
-                        ? cs.GetString() : null;
-        var sessionId = data.ValueKind != System.Text.Json.JsonValueKind.Undefined &&
-                        data.TryGetProperty("id", out var id)
-                        ? id.GetString() : null;
-        var succeeded = status == "complete";
-        return (clientRef, status, succeeded, sessionId);
-    }
-
-    // Fallback for unknown gateways
-    private static (string? Ref, string? Status, bool Succeeded, string? EventId)
-        ParseGeneric(System.Text.Json.JsonElement root)
-    {
-        var gatewayRef = root.TryGetProperty("transaction_id", out var tid) ? tid.GetString()
-                       : root.TryGetProperty("reference", out var rref) ? rref.GetString()
-                       : null;
-        var statusStr  = root.TryGetProperty("status", out var s) ? s.GetString() : null;
-        var succeeded  = statusStr is "ACCEPTED" or "SUCCESS" or "succeeded";
-        return (gatewayRef, statusStr, succeeded, gatewayRef);
     }
 }
