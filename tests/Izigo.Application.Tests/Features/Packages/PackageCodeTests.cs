@@ -100,4 +100,18 @@ public class PackageCodeTests
         db.DriverProfiles.Single().TotalTripsCompleted.Should().Be(1);
         job.Delivery!.RecipientPays.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task Cancelling_tells_the_courier_on_the_way()
+    {
+        var (db, pkg, trip) = await Seed(JobState.EnRouteToPickup, PackageStatus.Matched);
+        var realtime = new Moq.Mock<Izigo.Application.Common.Interfaces.IRealtimeService>();
+
+        await new CancelPackageHandler(db, realtime.Object, FakeServices.Push())
+            .Handle(new CancelPackageCommand("sender", pkg.Id, "changed_mind"), default);
+
+        trip.JobState.Should().Be(JobState.CancelledByRider);
+        realtime.Verify(r => r.PublishToDriverAsync(trip.DriverId!, "job.updated",
+            Moq.It.IsAny<object>(), Moq.It.IsAny<CancellationToken>()), Moq.Times.Once);
+    }
 }

@@ -182,5 +182,13 @@ public class CoRideMoneyTests
         days.Series.Single().Earnings.Should().Be(8_250);
         total.Should().Be(1);
         items.Single().DriverEarnings.Should().Be(8_250);
+
+        await new CompleteCoRideListingHandler(db, FakeServices.Realtime(), FakeServices.Push())
+            .Handle(new CompleteCoRideListingCommand(driverId, booking.ListingId), CancellationToken.None);
+        var jobs = new GetJobsHandler(db);
+        var (rides, _) = await jobs.Handle(new GetJobsQuery(driverId, "co_ride", null, null, 1, 20), CancellationToken.None);
+        var (packages, _) = await jobs.Handle(new GetJobsQuery(driverId, "package", null, null, 1, 20), CancellationToken.None);
+        rides.Single().DriverEarnings.Should().Be(8_250);
+        packages.Should().BeEmpty();
     }
 }

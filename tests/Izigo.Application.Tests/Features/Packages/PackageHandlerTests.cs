@@ -37,7 +37,7 @@ public class PackageHandlerTests
     public async Task CancelPackage_NotFound_ThrowsKeyNotFound()
     {
         using var db = DbContextFactory.Create();
-        var handler = new CancelPackageHandler(db, FakeServices.Realtime());
+        var handler = new CancelPackageHandler(db, FakeServices.Realtime(), FakeServices.Push());
 
         var act = () => handler.Handle(
             new CancelPackageCommand("sender1", "nonexistent-pkg", null), CancellationToken.None);
@@ -57,7 +57,7 @@ public class PackageHandlerTests
         db.Packages.Add(pkg);
         await db.SaveChangesAsync();
 
-        var handler = new CancelPackageHandler(db, FakeServices.Realtime());
+        var handler = new CancelPackageHandler(db, FakeServices.Realtime(), FakeServices.Push());
         var act = () => handler.Handle(
             new CancelPackageCommand(senderId, pkg.Id, null), CancellationToken.None);
 
@@ -73,7 +73,7 @@ public class PackageHandlerTests
         db.Packages.Add(pkg);
         await db.SaveChangesAsync();
 
-        var handler = new CancelPackageHandler(db, FakeServices.Realtime());
+        var handler = new CancelPackageHandler(db, FakeServices.Realtime(), FakeServices.Push());
         var act = () => handler.Handle(
             new CancelPackageCommand(senderId, pkg.Id, null), CancellationToken.None);
 
@@ -91,7 +91,7 @@ public class PackageHandlerTests
         db.Packages.Add(pkg);
         await db.SaveChangesAsync();
 
-        var handler = new CancelPackageHandler(db, FakeServices.Realtime());
+        var handler = new CancelPackageHandler(db, FakeServices.Realtime(), FakeServices.Push());
         await handler.Handle(
             new CancelPackageCommand(senderId, pkg.Id, "changed mind"), CancellationToken.None);
 

@@ -63,19 +63,33 @@ public class GetJobsHandler(IApplicationDbContext db)
     public async Task<(List<JobHistoryItemDto>, int)> Handle(GetJobsQuery req, CancellationToken ct)
     {
         var q = db.Trips.Where(t => t.DriverId == req.DriverId);
+        var rides = db.CoRideListings.Where(l => l.DriverId == req.DriverId && l.Status == "completed");
 
         if (!string.IsNullOrEmpty(req.Vertical) &&
-            Enum.TryParse<Vertical>(req.Vertical, true, out var v))
+            Enum.TryParse<Vertical>(req.Vertical.Replace("_", ""), true, out var v))
+        {
             q = q.Where(t => t.Vertical == v);
+            if (v != Vertical.CoRide) rides = rides.Where(_ => false);
+        }
 
-        if (req.From.HasValue) q = q.Where(t => t.CreatedAt >= req.From.Value);
-        if (req.To.HasValue)   q = q.Where(t => t.CreatedAt <= req.To.Value);
+        if (req.From.HasValue)
+        {
+            q = q.Where(t => t.CreatedAt >= req.From.Value);
+            rides = rides.Where(l => l.CreatedAt >= req.From.Value);
+        }
+        if (req.To.HasValue)
+        {
+            q = q.Where(t => t.CreatedAt <= req.To.Value);
+            rides = rides.Where(l => l.CreatedAt <= req.To.Value);
+        }
 
-        var total = await q.CountAsync(ct);
-        var items = await q
+        var total = await q.CountAsync(ct) + await rides.CountAsync(ct);
+
+        // Two tables, one list: this page is within the newest rows of each.
+        var reach = req.Page * req.PerPage;
+        var trips = await q
             .OrderByDescending(t => t.CreatedAt)
-            .Skip((req.Page - 1) * req.PerPage)
-            .Take(req.PerPage)
+            .Take(reach)
             .Select(t => new JobHistoryItemDto(
                 t.Id, t.Code,
                 t.Vertical.ToString().ToLower(),
@@ -85,6 +99,21 @@ public class GetJobsHandler(IApplicationDbContext db)
                 t.DriverEarnings, t.Currency,
                 t.CompletedAt, t.CreatedAt))
             .ToListAsync(ct);
+        var shared = await rides
+            .OrderByDescending(l => l.CreatedAt)
+            .Take(reach)
+            .Select(l => new JobHistoryItemDto(
+                l.Id, "Co-ride", "co_ride", "completed", "zencoride",
+                l.FromLabel, l.ToLabel,
+                l.Bookings.Sum(b => b.DriverEarnings), l.Currency,
+                l.Bookings.Max(b => b.AlightedAt), l.CreatedAt))
+            .ToListAsync(ct);
+
+        var items = trips.Concat(shared)
+            .OrderByDescending(i => i.CreatedAt)
+            .Skip((req.Page - 1) * req.PerPage)
+            .Take(req.PerPage)
+            .ToList();
 
         return (items, total);
     }

@@ -278,31 +278,8 @@ public class CancelRideHandler(IApplicationDbContext db, IRealtimeService realti
         await db.SaveChangesAsync(ct);
         await AdminRealtimeNotify.JobStateChangedAsync(realtime, trip, ct);
 
-        // Notify driver if one was assigned
-        if (trip.DriverId is not null)
-        {
-            await realtime.PublishToDriverAsync(trip.DriverId, "job.updated", new
-            {
-                job_id = trip.Id,
-                state  = "cancelled_by_rider",
-                reason = req.ReasonCode
-            }, ct);
-
-            var fcmToken = await db.UserDevices
-                .Where(d => d.UserId == trip.DriverId && d.FcmToken != null)
-                .OrderByDescending(d => d.UpdatedAt)
-                .Select(d => d.FcmToken!)
-                .FirstOrDefaultAsync(ct);
-
-            if (fcmToken is not null)
-                await push.SendAsync(fcmToken,
-                    title:    "Rider cancelled",
-                    body:     "The rider has cancelled the trip.",
-                    type:     "job.updated",
-                    entityId: trip.Id,
-                    deepLink: $"izigo://driver/job/{trip.Id}",
-                    ct:       ct);
-        }
+        await DriverCancelNotice.SendAsync(db, realtime, push, trip, req.ReasonCode,
+            "Rider cancelled", "The rider has cancelled the trip.", ct);
 
         return new CancelRideResult(fee, charged);
     }

@@ -182,7 +182,7 @@ public class CreatePackageHandler(
 
 public record CancelPackageCommand(string SenderId, string PackageId, string? Reason) : IRequest;
 
-public class CancelPackageHandler(IApplicationDbContext db, IRealtimeService realtime)
+public class CancelPackageHandler(IApplicationDbContext db, IRealtimeService realtime, IPushService push)
     : IRequestHandler<CancelPackageCommand>
 {
     public async Task Handle(CancelPackageCommand cmd, CancellationToken ct)
@@ -202,15 +202,24 @@ public class CancelPackageHandler(IApplicationDbContext db, IRealtimeService rea
         pkg.CancelledAt = DateTime.UtcNow;
 
         var trip = await db.Trips.FirstOrDefaultAsync(t => t.QuoteId == pkg.QuoteId, ct);
-        if (trip != null && !RideProjector.IsTerminal(trip.JobState))
+        var callOff = trip != null && !RideProjector.IsTerminal(trip.JobState);
+        if (callOff)
         {
-            trip.JobState    = JobState.CancelledByRider;
+            trip!.JobState   = JobState.CancelledByRider;
             trip.CancelledAt = DateTime.UtcNow;
             trip.CancellationReasonCode = cmd.Reason;
+            db.TripStateHistories.Add(new TripStateHistory
+            {
+                TripId = trip.Id, State = JobState.CancelledByRider,
+                OccurredAt = DateTime.UtcNow, Actor = "rider", ActorId = cmd.SenderId,
+            });
         }
 
         await db.SaveChangesAsync(ct);
         await PackageTripSync.PublishStatusAsync(realtime, db, pkg, ct);
+        if (callOff)
+            await DriverCancelNotice.SendAsync(db, realtime, push, trip!, cmd.Reason,
+                "Delivery cancelled", "The sender has cancelled this delivery.", ct);
     }
 }
 
