@@ -5,6 +5,7 @@ namespace Izigo.Application.Features.Quotes.Helpers;
 
 public static class PromoPricing
 {
+    /// <summary>The best discount among promos the rider can still use (see PromoUses for the limits).</summary>
     public static (long Discount, string? Title, string? Code) Best(
         long listTotal,
         IReadOnlyList<Coupon> coupons,
@@ -26,7 +27,6 @@ public static class PromoPricing
             if (!coupon.IsActive) continue;
             if (coupon.StartsAt.HasValue && coupon.StartsAt > now) continue;
             if (coupon.ExpiresAt.HasValue && coupon.ExpiresAt <= now) continue;
-            if (coupon.TotalCap > 0 && coupon.RedemptionCount >= coupon.TotalCap) continue;
             if (listTotal < coupon.MinOrder) continue;
             if (coupon.FirstTripOnly && riderHasCompletedTrip) continue;
             if (!AllowsVertical(coupon, vertical)) continue;

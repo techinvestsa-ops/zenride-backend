@@ -90,7 +90,7 @@ public class PackageCodeTests
     public async Task The_job_cannot_be_completed_without_proof_and_counts_once()
     {
         var (db, _, trip) = await Seed(JobState.ArrivedAtDropoff, PackageStatus.InTransit);
-        var complete = new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push());
+        var complete = new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher());
 
         var act = () => complete.Handle(new CompleteJobCommand(trip.DriverId!, trip.Id), default);
         await act.Should().ThrowAsync<InvalidOperationException>();

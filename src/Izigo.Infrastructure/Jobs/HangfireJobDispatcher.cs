@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Promotions.Helpers;
 using Hangfire;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Infrastructure.Jobs.Processors;
@@ -23,6 +24,8 @@ public class HangfireJobDispatcher(IBackgroundJobClient client) : IJobDispatcher
             client.Enqueue<BroadcastJobProcessor>(p => p.ProcessAsync(jobId, CancellationToken.None));
         else if (jobType.StartsWith("dispatch:"))
             client.Enqueue<DispatchJobProcessor>(p => p.ProcessAsync(jobId, CancellationToken.None));
+        else if (jobType.StartsWith(TripRewards.JobPrefix))
+            client.Enqueue<RewardsJobProcessor>(p => p.ProcessAsync(jobId, CancellationToken.None));
         else
             client.Enqueue<GenericJobProcessor>(p => p.MarkCompletedAsync(jobId, CancellationToken.None));
     }

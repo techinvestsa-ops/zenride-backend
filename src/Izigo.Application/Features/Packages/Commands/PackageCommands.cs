@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Packages.Dtos;
@@ -77,6 +78,9 @@ public class CreatePackageHandler(
 
         if (payMethod == PaymentMethod.Wallet && !req.RecipientPays)
             await RiderWalletPayments.EnsureCanPayAsync(db, cmd.SenderId, option.Fare.Total, ct);
+
+        quote.PromoCode = option.Fare.Discount > 0 ? option.Fare.PromoCode ?? quote.PromoCode : null;
+        await PromoUses.ClaimAsync(db, quote.PromoCode, cmd.SenderId, replacesSearch: false, ct);
 
         quote.IsUsed = true;
 
@@ -249,6 +253,13 @@ public class RetryPackageHandler(IApplicationDbContext db, IRealtimeService real
         // cancelled, or one a courier already took, cannot.
         if (trip.JobState != JobState.Expired || pkg.CourierId != null)
             throw new InvalidOperationException("CONFLICT: This delivery can no longer be retried. Please book a new one.");
+
+        // The search that ran out gave its promo back; take it again.
+        if (trip.FareDiscount > 0)
+        {
+            var code = await db.Quotes.Where(q => q.Id == pkg.QuoteId).Select(q => q.PromoCode).FirstOrDefaultAsync(ct);
+            await PromoUses.ClaimAsync(db, code, cmd.SenderId, replacesSearch: false, ct);
+        }
 
         pkg.Status      = PackageStatus.Searching;
         pkg.CancelledAt = null;

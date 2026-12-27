@@ -105,6 +105,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         modelBuilder.Entity<Payment>().Property(p => p.Status).IsConcurrencyToken();
         modelBuilder.Entity<Payout>().Property(p => p.Status).IsConcurrencyToken();
         modelBuilder.Entity<CoRideListing>().Property(l => l.SeatsTaken).IsConcurrencyToken();
+        modelBuilder.Entity<Coupon>().Property(c => c.UpdatedAt).IsConcurrencyToken();
+        modelBuilder.Entity<Incentive>().Property(i => i.BudgetUsed).IsConcurrencyToken();
 
         // The decimal(18,2) default rounds coordinates to ~1.1 km.
         foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(t => t.GetProperties()))

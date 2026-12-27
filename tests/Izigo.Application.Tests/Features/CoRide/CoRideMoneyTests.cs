@@ -45,7 +45,7 @@ public class CoRideMoneyTests
         using var db = DbContextFactory.Create();
         var (_, booking, driverId) = await SeedAsync(db, CoRideBookingStatus.InRide, PaymentMethod.Wallet);
 
-        await new AlightPassengerHandler(db, FakeServices.Realtime(), FakeServices.Push())
+        await new AlightPassengerHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher())
             .Handle(new AlightPassengerCommand(driverId, booking.Id), CancellationToken.None);
 
         db.Wallets.Single().Balance.Should().Be(39_000);
@@ -58,11 +58,11 @@ public class CoRideMoneyTests
     {
         using var db = DbContextFactory.Create();
         var (listing, booking, driverId) = await SeedAsync(db, CoRideBookingStatus.InRide, PaymentMethod.Cash);
-        var alight = new AlightPassengerHandler(db, FakeServices.Realtime(), FakeServices.Push());
+        var alight = new AlightPassengerHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher());
 
         await alight.Handle(new AlightPassengerCommand(driverId, booking.Id), CancellationToken.None);
         await alight.Handle(new AlightPassengerCommand(driverId, booking.Id), CancellationToken.None);
-        await new CompleteCoRideListingHandler(db, FakeServices.Realtime(), FakeServices.Push())
+        await new CompleteCoRideListingHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher())
             .Handle(new CompleteCoRideListingCommand(driverId, listing.Id), CancellationToken.None);
 
         db.Wallets.Single().Balance.Should().Be(50_000);
@@ -102,7 +102,7 @@ public class CoRideMoneyTests
         using var db = DbContextFactory.Create();
         var (listing, booking, driverId) = await SeedAsync(db, CoRideBookingStatus.DriverArriving, PaymentMethod.Wallet);
 
-        await new CompleteCoRideListingHandler(db, FakeServices.Realtime(), FakeServices.Push())
+        await new CompleteCoRideListingHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher())
             .Handle(new CompleteCoRideListingCommand(driverId, listing.Id), CancellationToken.None);
 
         booking.Status.Should().Be(CoRideBookingStatus.Cancelled);
@@ -166,7 +166,7 @@ public class CoRideMoneyTests
     {
         using var db = DbContextFactory.Create();
         var (_, booking, driverId) = await SeedAsync(db, CoRideBookingStatus.InRide, PaymentMethod.Cash);
-        await new AlightPassengerHandler(db, FakeServices.Realtime(), FakeServices.Push())
+        await new AlightPassengerHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher())
             .Handle(new AlightPassengerCommand(driverId, booking.Id), CancellationToken.None);
 
         var home = await new GetDriverHomeHandler(db).Handle(new GetDriverHomeQuery(driverId), CancellationToken.None);
@@ -183,7 +183,7 @@ public class CoRideMoneyTests
         total.Should().Be(1);
         items.Single().DriverEarnings.Should().Be(8_250);
 
-        await new CompleteCoRideListingHandler(db, FakeServices.Realtime(), FakeServices.Push())
+        await new CompleteCoRideListingHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher())
             .Handle(new CompleteCoRideListingCommand(driverId, booking.ListingId), CancellationToken.None);
         var jobs = new GetJobsHandler(db);
         var (rides, _) = await jobs.Handle(new GetJobsQuery(driverId, "co_ride", null, null, 1, 20), CancellationToken.None);

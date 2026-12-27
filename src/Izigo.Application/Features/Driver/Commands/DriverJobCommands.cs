@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Features.Admin.Realtime;
@@ -371,7 +372,8 @@ public record CompleteJobCommand(string DriverId, string TripId) : IRequest<JobD
 public class CompleteJobHandler(
     IApplicationDbContext db,
     IRealtimeService realtime,
-    IPushService push) : IRequestHandler<CompleteJobCommand, JobDetailDto>
+    IPushService push,
+    IJobDispatcher jobDispatcher) : IRequestHandler<CompleteJobCommand, JobDetailDto>
 {
     public async Task<JobDetailDto> Handle(CompleteJobCommand cmd, CancellationToken ct)
     {
@@ -497,6 +499,7 @@ public class CompleteJobHandler(
         await db.SaveChangesAsync(ct);
         await AdminRealtimeNotify.JobStateChangedAsync(realtime, trip, ct);
         await AdminRealtimeNotify.JobCompletedAsync(realtime, trip, ct);
+        await TripRewards.QueueAsync(db, jobDispatcher, trip.Id, ct);
 
         if (trip.RiderId != null)
         {

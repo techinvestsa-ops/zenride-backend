@@ -34,7 +34,7 @@ public class TripCompletionWalletTests
         var (db, trip) = await Arrived(PaymentMethod.Cash);
         using var _ = db;
 
-        await new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push())
+        await new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher())
             .Handle(new CompleteJobCommand("usr_drv", trip.Id), default);
 
         trip.CommissionAmount.Should().BeGreaterThan(0);
@@ -47,7 +47,7 @@ public class TripCompletionWalletTests
         var (db, trip) = await Arrived(PaymentMethod.Wallet);
         using var _ = db;
 
-        await new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push())
+        await new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher())
             .Handle(new CompleteJobCommand("usr_drv", trip.Id), default);
 
         db.DriverWallets.Single().AvailableBalance.Should().Be(trip.DriverEarnings);

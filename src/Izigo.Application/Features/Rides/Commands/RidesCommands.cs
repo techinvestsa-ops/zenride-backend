@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Settings;
@@ -93,6 +94,10 @@ public class CreateRideHandler(IApplicationDbContext db, IIdempotencyService ide
 
         if (scheduledAt is null && req.ForSomeoneElse is null)
             await ReplaceUnansweredRideAsync(cmd.RiderId, ct);
+
+        quote.PromoCode = option.Fare.Discount > 0 ? option.Fare.PromoCode ?? quote.PromoCode : null;
+        await PromoUses.ClaimAsync(db, quote.PromoCode, cmd.RiderId,
+            replacesSearch: scheduledAt is null && req.ForSomeoneElse is null, ct);
 
         // Mark quote used
         quote.IsUsed = true;
@@ -567,4 +572,4 @@ internal record QuoteOptionDto(
 
 internal record FareDetail(
     long Total, long Base, long Distance,
-    long Time, long ServiceFee, long Discount);
+    long Time, long ServiceFee, long Discount, string? PromoCode = null);

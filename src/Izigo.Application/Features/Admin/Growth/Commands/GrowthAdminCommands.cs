@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Domain.Entities;
 using Izigo.Domain.Enums;
@@ -162,6 +163,11 @@ public class CreateIncentiveHandler(IApplicationDbContext db, IAuditService audi
 {
     public async Task<GrowthResult> Handle(CreateIncentiveCommand cmd, CancellationToken ct)
     {
+        // Drivers are paid by a count of completed trips; refuse a promise nothing would pay.
+        if (cmd.Audience == "driver" && IncentiveProgress.Target(JsonSerializer.Serialize(cmd.Condition)) is null)
+            return new(false, "TRIPS_CONDITION_REQUIRED");
+        if (cmd.Reward <= 0) return new(false, "REWARD_REQUIRED");
+
         var incentive = new Incentive
         {
             Title         = cmd.Title,

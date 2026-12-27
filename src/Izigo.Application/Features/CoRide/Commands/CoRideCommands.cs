@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Settings;
@@ -491,7 +492,8 @@ public class BoardPassengerHandler(IApplicationDbContext db, IRealtimeService re
 
 public record AlightPassengerCommand(string DriverId, string BookingId) : IRequest;
 
-public class AlightPassengerHandler(IApplicationDbContext db, IRealtimeService realtime, IPushService push)
+public class AlightPassengerHandler(
+    IApplicationDbContext db, IRealtimeService realtime, IPushService push, IJobDispatcher jobDispatcher)
     : IRequestHandler<AlightPassengerCommand>
 {
     public async Task Handle(AlightPassengerCommand cmd, CancellationToken ct)
@@ -510,6 +512,7 @@ public class AlightPassengerHandler(IApplicationDbContext db, IRealtimeService r
 
         var fix = await CoRidePresence.RequireFixAsync(db, cmd.DriverId, ct);
         await CoRidePresence.AlightAsync(db, booking, booking.Listing, fix, ct);
+        await TripRewards.QueueAsync(db, jobDispatcher, booking.Id, ct);
         await CoRideNotify.PublishBookingUpdatedAsync(
             realtime, push, db, booking, booking.Listing, ct);
     }
@@ -558,7 +561,7 @@ public class StartCoRideDepartureHandler(
 public record CompleteCoRideListingCommand(string DriverId, string ListingId) : IRequest;
 
 public class CompleteCoRideListingHandler(
-    IApplicationDbContext db, IRealtimeService realtime, IPushService push)
+    IApplicationDbContext db, IRealtimeService realtime, IPushService push, IJobDispatcher jobDispatcher)
     : IRequestHandler<CompleteCoRideListingCommand>
 {
     public async Task Handle(CompleteCoRideListingCommand cmd, CancellationToken ct)
@@ -573,7 +576,10 @@ public class CompleteCoRideListingHandler(
 
         var fix = await CoRidePresence.LatestFixAsync(db, cmd.DriverId, ct);
         foreach (var booking in listing.Bookings.Where(b => b.Status == CoRideBookingStatus.InRide))
+        {
             await CoRidePresence.AlightAsync(db, booking, listing, fix, ct);
+            await TripRewards.QueueAsync(db, jobDispatcher, booking.Id, ct);
+        }
 
         // Anyone who never boarded is released, not left waiting for a car that has gone.
         var missed = listing.Bookings

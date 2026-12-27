@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Settings;
 using Izigo.Application.Features.Profile.Dtos;
@@ -30,16 +31,9 @@ public class GetReferralHandler(
         var invitedCount = await db.Users
             .CountAsync(u => u.ReferredByUserId == req.UserId, ct);
 
-        var qualifiedReferrals = await db.Users
-            .Where(u => u.ReferredByUserId == req.UserId)
-            .Join(db.Trips, u => u.Id, t => t.RiderId,
-                (u, t) => new { u.Id, t.JobState })
-            .Where(x => x.JobState == Domain.Enums.JobState.Completed)
-            .Select(x => x.Id)
-            .Distinct()
-            .CountAsync(ct);
-
-        var earnedTotal = qualifiedReferrals * cfg.ReferralRewardPerInvite;
+        // What really reached the wallet, not what the invitations should add up to.
+        var earnedTotal = await TripRewards.Paid(db, req.UserId).SumAsync(t => (long?)t.Amount, ct) ?? 0;
+        var rules = await ReferralRules.ReadAsync(db, cfg, ct);
 
         var shareMessage = user.Language == "fr"
             ? $"Utilisez mon code {code} sur ZenRide pour obtenir une réduction sur votre premier trajet !"
@@ -50,7 +44,7 @@ public class GetReferralHandler(
             ShareMessage:    shareMessage,
             InvitedCount:    invitedCount,
             EarnedTotal:     earnedTotal,
-            RewardPerInvite: cfg.ReferralRewardPerInvite,
+            RewardPerInvite: rules.Referrer,
             TermsUrl:        termsUrl
         );
     }

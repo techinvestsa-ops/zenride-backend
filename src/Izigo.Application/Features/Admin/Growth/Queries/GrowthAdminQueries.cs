@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Domain.Enums;
@@ -13,7 +14,8 @@ namespace Izigo.Application.Features.Admin.Growth.Queries;
 
 public record CouponRowDto(string Id, string Code, string Title, string DiscountType,
     long Value, long MaxDiscount, long MinOrder, int TotalCap, int RedemptionCount,
-    long CostToDate, DateTime? StartsAt, DateTime? ExpiresAt, bool IsActive, string Market);
+    long CostToDate, DateTime? StartsAt, DateTime? ExpiresAt, bool IsActive, string Market,
+    int PerUserLimit = 0);
 
 public record GetAdminCouponsQuery(string Market, string? Status, int Page, int PerPage)
     : IRequest<object>;
@@ -41,6 +43,8 @@ public class GetAdminCouponsHandler(IApplicationDbContext db)
         // cost_to_date = sum of wallet bonus transactions referencing each coupon
         var codes = coupons.Select(c => c.Code).ToList();
 
+        var uses = await PromoUses.TotalsAsync(db, codes, ct);
+
         // Derive cost from trips that used each coupon (via Quote.PromoCode → Trip.FareDiscount)
         var quotesByCode = await db.Quotes
             .Where(q => q.PromoCode != null && codes.Contains(q.PromoCode!))
@@ -63,9 +67,9 @@ public class GetAdminCouponsHandler(IApplicationDbContext db)
 
         var rows = coupons.Select(c => new CouponRowDto(
             c.Id, c.Code, c.Title, c.DiscountType, c.Value, c.MaxDiscount, c.MinOrder,
-            c.TotalCap, c.RedemptionCount,
+            c.TotalCap, uses.GetValueOrDefault(c.Code),
             costByCode.TryGetValue(c.Code, out var cost) ? cost : 0L,
-            c.StartsAt, c.ExpiresAt, c.IsActive, c.Market)).ToArray();
+            c.StartsAt, c.ExpiresAt, c.IsActive, c.Market, c.PerUserLimit)).ToArray();
 
         var facets = new Dictionary<string, Dictionary<string, int>>
         {
@@ -122,7 +126,8 @@ public class GetCouponPerformanceHandler(IApplicationDbContext db)
             .Select(g => new { RiderId = g.Key, FirstAt = g.Min(t => t.CreatedAt) })
             .ToDictionaryAsync(x => x.RiderId, x => x.FirstAt, ct);
 
-        var couponTripByRider = trips.ToDictionary(t => t.RiderId, t => t.CreatedAt);
+        var couponTripByRider = trips.GroupBy(t => t.RiderId)
+            .ToDictionary(g => g.Key, g => g.Min(t => t.CreatedAt));
         var newRidersAcquired = riderIds.Count(rid =>
             earliestTripPerRider.TryGetValue(rid, out var firstAt) &&
             couponTripByRider.TryGetValue(rid, out var couponAt) &&
@@ -171,9 +176,7 @@ public class GetAdminReferralsHandler(IApplicationDbContext db)
 {
     public async Task<object> Handle(GetAdminReferralsQuery req, CancellationToken ct)
     {
-        // Read referral qualification trips from platform config
-        var config = await db.PlatformConfigs.FirstOrDefaultAsync(c => c.Market == req.Market, ct);
-        var qualificationTrips = 1; // default; overridable from ReferralConfigJson
+        var qualificationTrips = (await ReferralRules.ReadAsync(db, new(), ct)).Trips;
 
         var referredUsers = await db.Users
             .Where(u => u.ReferredByUserId != null)

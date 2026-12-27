@@ -1,3 +1,6 @@
+using Izigo.Application.Common.Settings;
+using Microsoft.Extensions.Options;
+using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Promotions.Dtos;
@@ -43,7 +46,11 @@ public class ValidateCouponHandler(IApplicationDbContext db)
         if (coupon.StartsAt.HasValue && coupon.StartsAt > now)
             return Invalid("COUPON_NOT_STARTED", "This coupon is not yet active.");
 
-        if (coupon.TotalCap > 0 && coupon.RedemptionCount >= coupon.TotalCap)
+        var uses = await PromoUses.CountAsync(db, coupon.Code, cmd.UserId, replacesSearch: quote.Vertical == Vertical.Ride, ct);
+        if (PromoUses.PerRider(coupon) is > 0 and var limit && uses.Mine >= limit)
+            return Invalid("COUPON_ALREADY_USED", "You have already used this promo.");
+
+        if (coupon.TotalCap > 0 && uses.Total >= coupon.TotalCap)
             return Invalid("COUPON_EXHAUSTED", "This coupon has reached its usage limit.");
 
         if (orderAmount < coupon.MinOrder)
@@ -92,7 +99,7 @@ public class ValidateCouponHandler(IApplicationDbContext db)
 public record RedeemReferralCommand(string UserId, RedeemReferralRequest Request)
     : IRequest<ReferralRedeemDto>;
 
-public class RedeemReferralHandler(IApplicationDbContext db)
+public class RedeemReferralHandler(IApplicationDbContext db, IOptions<AppSettings> settings)
     : IRequestHandler<RedeemReferralCommand, ReferralRedeemDto>
 {
     public async Task<ReferralRedeemDto> Handle(RedeemReferralCommand cmd, CancellationToken ct)
@@ -113,7 +120,7 @@ public class RedeemReferralHandler(IApplicationDbContext db)
         user.ReferredByUserId = referrer.Id;
 
         // Credit bonus to new user's wallet
-        const long BonusAmount = 10_000;
+        var bonusAmount = (await ReferralRules.ReadAsync(db, settings.Value, ct)).Referred;
         var currency = await MarketMoney.CurrencyAsync(db, ct);
         var wallet = await db.Wallets.FirstOrDefaultAsync(w => w.UserId == cmd.UserId, ct);
         if (wallet == null)
@@ -122,12 +129,12 @@ public class RedeemReferralHandler(IApplicationDbContext db)
             db.Wallets.Add(wallet);
         }
 
-        wallet.Balance += BonusAmount;
+        wallet.Balance += bonusAmount;
         db.WalletTransactions.Add(new WalletTransaction
         {
             WalletId     = wallet.Id,
             Type         = WalletTransactionType.Bonus,
-            Amount       = BonusAmount,
+            Amount       = bonusAmount,
             BalanceAfter = wallet.Balance,
             Title        = "Referral bonus",
             Subtitle     = $"From {referrer.FirstName}",
@@ -136,7 +143,7 @@ public class RedeemReferralHandler(IApplicationDbContext db)
 
         await db.SaveChangesAsync(ct);
 
-        return new ReferralRedeemDto(true, BonusAmount, currency,
-            $"You received {BonusAmount:N0} {currency} for joining with a referral code.");
+        return new ReferralRedeemDto(true, bonusAmount, currency,
+            $"You received {bonusAmount:N0} {currency} for joining with a referral code.");
     }
 }

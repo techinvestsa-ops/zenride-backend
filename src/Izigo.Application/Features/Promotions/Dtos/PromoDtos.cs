@@ -44,7 +44,8 @@ public record IncentiveDto(
     int? Target,
     DateTime? StartsAt,
     DateTime? EndsAt,
-    bool IsActive
+    bool IsActive,
+    bool IsPaid = false      // the driver reached it and has the money
 );
 
 // Requests

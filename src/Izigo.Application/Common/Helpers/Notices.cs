@@ -125,6 +125,8 @@ internal static class NoticesFr
         ["You're approved"] = "Votre compte est validé",
         ["Your documents were approved. You can go online and start earning."] = "Vos documents sont validés. Vous pouvez passer en ligne.",
         ["Application not approved"] = "Dossier non validé",
+        ["Referral reward"] = "Récompense de parrainage",
+        ["Bonus earned"] = "Bonus gagné",
         ["Money received"] = "Argent reçu",
         ["Money added"] = "Portefeuille rechargé",
         ["Withdrawal paid"] = "Retrait versé",

@@ -45,7 +45,8 @@ public record QuoteFareDto(
     long Discount,
     long ListTotal = 0,
     long Traffic = 0,
-    string? PromoTitle = null
+    string? PromoTitle = null,
+    string? PromoCode = null
 );
 
 // ── GET /fare-rules ───────────────────────────────────────────────────────────

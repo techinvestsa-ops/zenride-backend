@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Settings;
@@ -73,6 +74,7 @@ public class CreateQuoteHandler(
         var coupons = await db.Coupons
             .Where(c => c.IsActive && (c.Market == market || c.Market == ""))
             .ToListAsync(ct);
+        coupons = await PromoUses.UsableAsync(db, coupons, req.UserId, replacesSearch: vertical == Vertical.Ride, ct);
         var riderHasCompletedTrip = await db.Trips.AnyAsync(
             t => t.RiderId == req.UserId && t.JobState == JobState.Completed, ct);
 
@@ -120,7 +122,7 @@ public class CreateQuoteHandler(
                 Available: true,
                 Fare: new QuoteFareDto(
                     fare.Total, fare.Base, fare.Distance, fare.Time, fare.ServiceFee, fare.Discount,
-                    fare.ListTotal, fare.Traffic, promo.Title));
+                    fare.ListTotal, fare.Traffic, promo.Title, promo.Code));
         }).ToArray();
 
         // Persist the quote so trips can be created from quote_id
@@ -143,7 +145,7 @@ public class CreateQuoteHandler(
             SurgeActive = surgeMultiplier > 1.0m,
             SurgeMultiplier = surgeMultiplier,
             SurgeReason = surgeReason,
-            PromoCode = appliedCode ?? req.Request.PromoCode,
+            PromoCode = appliedCode,
             Currency = currency,
             ExpiresAt = DateTime.UtcNow.AddMinutes(cfg.ExpiryMinutes)
         };

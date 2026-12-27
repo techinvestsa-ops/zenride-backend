@@ -346,7 +346,7 @@ public class DriverJobLifecycleTests
         db.Trips.Add(trip);
         await db.SaveChangesAsync();
 
-        var handler = new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push());
+        var handler = new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher());
         await handler.Handle(new CompleteJobCommand(driverId, trip.Id), CancellationToken.None);
 
         var updated = db.Trips.Find(trip.Id)!;
@@ -381,7 +381,7 @@ public class DriverJobLifecycleTests
         db.Trips.Add(trip);
         await db.SaveChangesAsync();
 
-        var handler = new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push());
+        var handler = new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher());
         await handler.Handle(new CompleteJobCommand(driverId, trip.Id), CancellationToken.None);
 
         db.Trips.Find(trip.Id)!.JobState.Should().Be(JobState.Completed);
@@ -418,7 +418,7 @@ public class DriverJobLifecycleTests
         db.Trips.Add(trip);
         await db.SaveChangesAsync();
 
-        var handler = new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push());
+        var handler = new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher());
         await handler.Handle(new CompleteJobCommand(driverId, trip.Id), CancellationToken.None);
 
         var updated = db.Trips.Find(trip.Id)!;
@@ -436,7 +436,7 @@ public class DriverJobLifecycleTests
         db.Trips.Add(trip);
         await db.SaveChangesAsync();
 
-        var handler = new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push());
+        var handler = new CompleteJobHandler(db, FakeServices.Realtime(), FakeServices.Push(), FakeServices.JobDispatcher());
         var act = () => handler.Handle(
             new CompleteJobCommand(driverId, trip.Id), CancellationToken.None);
 

@@ -79,7 +79,7 @@ public class MainRideFlowTests
         // 4. Drive, arrive at the drop-off, complete.
         await new EnRouteHandler(db, rt, push).Handle(new EnRouteCommand(d, trip.Id), default);
         await new ArrivedDropoffHandler(db, rt, push).Handle(new ArrivedDropoffCommand(d, trip.Id), default);
-        await new CompleteJobHandler(db, rt, push).Handle(new CompleteJobCommand(d, trip.Id), default);
+        await new CompleteJobHandler(db, rt, push, FakeServices.JobDispatcher()).Handle(new CompleteJobCommand(d, trip.Id), default);
         trip.JobState.Should().Be(JobState.Completed);
 
         // 5. Rider rates.
