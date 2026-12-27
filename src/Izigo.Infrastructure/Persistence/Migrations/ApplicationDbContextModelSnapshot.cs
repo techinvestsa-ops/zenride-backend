@@ -423,6 +423,9 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<long>("DriverEarnings")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("ListingId")
                         .IsRequired()
                         .HasColumnType("nvarchar(450)");

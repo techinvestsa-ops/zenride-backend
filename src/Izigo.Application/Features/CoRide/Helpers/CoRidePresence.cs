@@ -89,6 +89,8 @@ internal static class CoRidePresence
         var commission = (long)(booking.Total * (config?.CommissionRate ?? 0.25m));
         var wallet = await DriverWallets.ForAsync(db, dp, ct);
 
+        booking.DriverEarnings = booking.Total - commission;
+
         var isCash = booking.PaymentMethod == PaymentMethod.Cash;
         if (isCash) wallet.PendingCashSettlement += commission;
         else wallet.AvailableBalance += booking.Total - commission;

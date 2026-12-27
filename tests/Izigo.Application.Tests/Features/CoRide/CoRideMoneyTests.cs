@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Izigo.Application.Features.CoRide.Commands;
+using Izigo.Application.Features.Driver.Queries;
 using Izigo.Application.Tests.Helpers;
 using Izigo.Domain.Entities;
 using Izigo.Domain.Enums;
@@ -137,5 +138,49 @@ public class CoRideMoneyTests
         booking.Status.Should().Be(CoRideBookingStatus.Cancelled);
         realtime.Verify(r => r.PublishToUserAsync("rider-1", "coride.booking_updated",
             Moq.It.IsAny<object>(), Moq.It.IsAny<CancellationToken>()), Moq.Times.Once);
+    }
+
+    [Theory]
+    [InlineData(1, 60)]  // someone has booked
+    [InlineData(0, 2)]   // too soon
+    public async Task Driver_CannotMoveDeparture(int seatsTaken, int minutesAhead)
+    {
+        using var db = DbContextFactory.Create();
+        var (listing, _, driverId) = await SeedAsync(db, CoRideBookingStatus.Upcoming, PaymentMethod.Cash, "open");
+        listing.SeatsTaken = seatsTaken;
+        await db.SaveChangesAsync();
+        var before = listing.DepartureAt;
+
+        var act = () => new EditListingHandler(db, Microsoft.Extensions.Options.Options.Create(
+                new global::Izigo.Application.Common.Settings.AppSettings()))
+            .Handle(new EditListingCommand(driverId, listing.Id,
+                new global::Izigo.Application.Features.CoRide.Dtos.EditListingRequest(
+                    DateTime.UtcNow.AddMinutes(minutesAhead))), CancellationToken.None);
+
+        await act.Should().ThrowAsync<Exception>();
+        listing.DepartureAt.Should().Be(before);
+    }
+
+    [Fact]
+    public async Task PaidSeat_ShowsInTheDriversEarnings()
+    {
+        using var db = DbContextFactory.Create();
+        var (_, booking, driverId) = await SeedAsync(db, CoRideBookingStatus.InRide, PaymentMethod.Cash);
+        await new AlightPassengerHandler(db, FakeServices.Realtime(), FakeServices.Push())
+            .Handle(new AlightPassengerCommand(driverId, booking.Id), CancellationToken.None);
+
+        var home = await new GetDriverHomeHandler(db).Handle(new GetDriverHomeQuery(driverId), CancellationToken.None);
+        var week = await new GetEarningsHandler(db).Handle(new GetEarningsQuery(driverId, "week"), CancellationToken.None);
+        var days = await new GetEarningsSeriesHandler(db)
+            .Handle(new GetEarningsSeriesQuery(driverId, "day", 7), CancellationToken.None);
+        var (items, total) = await new GetEarningsTripsHandler(db)
+            .Handle(new GetEarningsTripsQuery(driverId, 1, 20), CancellationToken.None);
+
+        home.Today.EarningsTotal.Should().Be(8_250);
+        home.Today.TripsCompleted.Should().Be(1);
+        week.CashEarnings.Should().Be(8_250);
+        days.Series.Single().Earnings.Should().Be(8_250);
+        total.Should().Be(1);
+        items.Single().DriverEarnings.Should().Be(8_250);
     }
 }

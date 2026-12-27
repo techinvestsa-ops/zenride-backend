@@ -379,7 +379,7 @@ public class PublishListingHandler(
 public record EditListingCommand(string DriverId, string ListingId, EditListingRequest Request)
     : IRequest<CoRideListingDto>;
 
-public class EditListingHandler(IApplicationDbContext db)
+public class EditListingHandler(IApplicationDbContext db, IOptions<AppSettings> appOptions)
     : IRequestHandler<EditListingCommand, CoRideListingDto>
 {
     public async Task<CoRideListingDto> Handle(EditListingCommand cmd, CancellationToken ct)
@@ -391,8 +391,17 @@ public class EditListingHandler(IApplicationDbContext db)
         if (listing.Status != "open")
             throw new InvalidOperationException("CONFLICT: Cannot edit a closed or full listing.");
 
-        if (cmd.Request.DepartureAt.HasValue)
-            listing.DepartureAt = cmd.Request.DepartureAt.Value;
+        if (cmd.Request.DepartureAt is { } departureAt)
+        {
+            // Riders chose this ride for its time: once one has booked, it stands.
+            if (listing.SeatsTaken > 0)
+                throw new InvalidOperationException(
+                    "CONFLICT: Passengers have already booked this departure time. Cancel the ride to change it.");
+            var minMin = appOptions.Value.CoRideMinDepartureMinutes;
+            if (departureAt <= DateTime.UtcNow.AddMinutes(minMin))
+                throw new ArgumentException($"VALIDATION_ERROR: Departure must be at least {minMin} minutes from now.");
+            listing.DepartureAt = departureAt;
+        }
 
         await db.SaveChangesAsync(ct);
 

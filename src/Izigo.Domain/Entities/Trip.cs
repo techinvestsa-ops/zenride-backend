@@ -173,6 +173,9 @@ public class CoRideBooking : AuditableEntity
     public DateTime? AlightedAt { get; set; }
     public decimal? AlightLat { get; set; }
     public decimal? AlightLng { get; set; }
+
+    /// <summary>The driver's share of the fare, set once the seat is settled.</summary>
+    public long DriverEarnings { get; set; }
 }
 
 public class Package : AuditableEntity

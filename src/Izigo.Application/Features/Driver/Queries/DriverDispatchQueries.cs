@@ -65,6 +65,10 @@ public class GetDriverHomeHandler(IApplicationDbContext db)
                         t.CompletedAt >= today)
             .SumAsync(t => t.DriverEarnings, ct);
 
+        var seatsToday = await DriverSeatEarnings.SinceAsync(db, req.DriverId, today, ct);
+        tripsToday += seatsToday.Select(s => s.ListingId).Distinct().Count();
+        earningsToday += seatsToday.Sum(s => s.Earnings);
+
         // Active job for cold-start resume
         var activeTrip = await db.Trips
             .Where(t => t.DriverId == req.DriverId &&

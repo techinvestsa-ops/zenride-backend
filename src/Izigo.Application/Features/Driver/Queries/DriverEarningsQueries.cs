@@ -7,6 +7,25 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Izigo.Application.Features.Driver.Queries;
 
+/// <summary>A co-ride seat the driver was paid for. Seats are bookings, not trips.</summary>
+internal sealed record SeatEarning(
+    string Id, string ListingId, long Earnings, PaymentMethod PaymentMethod, DateTime CompletedAt);
+
+internal static class DriverSeatEarnings
+{
+    public static IQueryable<Domain.Entities.CoRideBooking> Paid(IApplicationDbContext db, string driverId) =>
+        db.CoRideBookings.Where(b => b.Listing.DriverId == driverId &&
+                                     b.Status == CoRideBookingStatus.Completed &&
+                                     b.DriverEarnings > 0 && b.AlightedAt != null);
+
+    public static Task<List<SeatEarning>> SinceAsync(
+        IApplicationDbContext db, string driverId, DateTime from, CancellationToken ct) =>
+        Paid(db, driverId)
+            .Where(b => b.AlightedAt >= from)
+            .Select(b => new SeatEarning(b.Id, b.ListingId, b.DriverEarnings, b.PaymentMethod, b.AlightedAt!.Value))
+            .ToListAsync(ct);
+}
+
 // ── GET /driver/earnings ──────────────────────────────────────────────────────
 
 public record GetEarningsQuery(string DriverId, string Period) : IRequest<EarningsSummaryDto>;
@@ -29,14 +48,18 @@ public class GetEarningsHandler(IApplicationDbContext db)
                         (from == DateTime.MinValue || t.CompletedAt >= from))
             .ToListAsync(ct);
 
+        var seats = await DriverSeatEarnings.SinceAsync(db, req.DriverId, from, ct);
+
         var dp = await db.DriverProfiles.FirstOrDefaultAsync(d => d.UserId == req.DriverId, ct);
 
         return new EarningsSummaryDto(
-            TotalEarnings:      trips.Sum(t => t.DriverEarnings),
-            TotalTrips:         trips.Count,
+            TotalEarnings:      trips.Sum(t => t.DriverEarnings) + seats.Sum(s => s.Earnings),
+            TotalTrips:         trips.Count + seats.Select(s => s.ListingId).Distinct().Count(),
             TotalOnlineMinutes: (dp?.OnlineSecondsToday ?? 0) / 60,
-            CashEarnings:       trips.Where(t => t.PaymentMethod == PaymentMethod.Cash).Sum(t => t.DriverEarnings),
-            WalletEarnings:     trips.Where(t => t.PaymentMethod != PaymentMethod.Cash).Sum(t => t.DriverEarnings),
+            CashEarnings:       trips.Where(t => t.PaymentMethod == PaymentMethod.Cash).Sum(t => t.DriverEarnings)
+                                + seats.Where(s => s.PaymentMethod == PaymentMethod.Cash).Sum(s => s.Earnings),
+            WalletEarnings:     trips.Where(t => t.PaymentMethod != PaymentMethod.Cash).Sum(t => t.DriverEarnings)
+                                + seats.Where(s => s.PaymentMethod != PaymentMethod.Cash).Sum(s => s.Earnings),
             Currency:           await MarketMoney.CurrencyAsync(db, ct),
             Period:             req.Period);
     }
@@ -58,16 +81,18 @@ public class GetEarningsSeriesHandler(IApplicationDbContext db)
             .Where(t => t.DriverId == req.DriverId &&
                         t.JobState == JobState.Completed &&
                         t.CompletedAt >= from)
-            .Select(t => new { t.CompletedAt, t.DriverEarnings })
+            .Select(t => new { t.Id, CompletedAt = t.CompletedAt!.Value, t.DriverEarnings })
             .ToListAsync(ct);
+        var seats = await DriverSeatEarnings.SinceAsync(db, req.DriverId, from, ct);
 
         var series = trips
-            .GroupBy(t => t.CompletedAt!.Value.Date.ToString("yyyy-MM-dd"))
+            .Concat(seats.Select(s => new { Id = s.ListingId, s.CompletedAt, DriverEarnings = s.Earnings }))
+            .GroupBy(t => t.CompletedAt.Date.ToString("yyyy-MM-dd"))
             .OrderBy(g => g.Key)
             .Select(g => new EarningsSeriesItemDto(
                 Date:     g.Key,
                 Earnings: g.Sum(t => t.DriverEarnings),
-                Trips:    g.Count()))
+                Trips:    g.Select(t => t.Id).Distinct().Count()))
             .ToArray();
 
         return new EarningsSeriesDto(req.Granularity, series);
@@ -88,11 +113,15 @@ public class GetEarningsTripsHandler(IApplicationDbContext db)
         var q = db.Trips.Where(t => t.DriverId == req.DriverId &&
                                     t.JobState == JobState.Completed);
 
-        var total = await q.CountAsync(ct);
-        var items = await q
+        var seats = DriverSeatEarnings.Paid(db, req.DriverId);
+
+        var total = await q.CountAsync(ct) + await seats.CountAsync(ct);
+
+        // Two tables, one list: this page is within the newest rows of each.
+        var reach = req.Page * req.PerPage;
+        var trips = await q
             .OrderByDescending(t => t.CompletedAt)
-            .Skip((req.Page - 1) * req.PerPage)
-            .Take(req.PerPage)
+            .Take(reach)
             .Select(t => new EarningsTripDto(
                 t.Id, t.Code,
                 t.Vertical.ToString().ToLower(),
@@ -100,6 +129,21 @@ public class GetEarningsTripsHandler(IApplicationDbContext db)
                 t.PaymentMethod.ToString().ToLower(),
                 t.CompletedAt))
             .ToListAsync(ct);
+        var rides = await seats
+            .OrderByDescending(b => b.AlightedAt)
+            .Take(reach)
+            .Select(b => new EarningsTripDto(
+                b.Id, "Co-ride", "co_ride",
+                b.DriverEarnings,
+                b.PaymentMethod.ToString().ToLower(),
+                b.AlightedAt))
+            .ToListAsync(ct);
+
+        var items = trips.Concat(rides)
+            .OrderByDescending(t => t.CompletedAt)
+            .Skip((req.Page - 1) * req.PerPage)
+            .Take(req.PerPage)
+            .ToList();
 
         return (items, total);
     }
