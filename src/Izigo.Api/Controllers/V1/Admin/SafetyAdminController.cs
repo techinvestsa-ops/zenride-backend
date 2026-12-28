@@ -123,6 +123,14 @@ public class SafetyAdminController : AdminBaseController
 
         return Ok(await Mediator.Send(new GetSafetyMetricsQuery(Market), ct));
     }
+
+    /// <summary>Trip sharing and "Are you OK?" in numbers, for the last 1 to 30 days.</summary>
+    [HttpGet("sharing")]
+    public async Task<IActionResult> GetSharingNumbers([FromQuery] int days = 7, CancellationToken ct = default)
+    {
+        if (CheckPermission("safety.view") is not null && CheckPermission("dashboard.view") is { } denied) return denied;
+        return Ok(new { success = true, data = await Mediator.Send(new GetSharingNumbersQuery(Market, days), ct) });
+    }
 }
 
 // ── Request shapes ────────────────────────────────────────────────────────────

@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Sharing.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Safety.Dtos;
 using Izigo.Application.Features.Safety.Helpers;
@@ -37,16 +38,8 @@ public class TriggerSosHandler(IApplicationDbContext db, IRealtimeService realti
         if (!Enum.TryParse<SosType>(req.Type, true, out var sosType))
             throw new ArgumentException("VALIDATION_ERROR: Invalid SOS type.");
 
-        // Derive market from the linked trip, or fall back to "ci"
-        var market = "ci";
-        if (req.TripId is not null)
-        {
-            var tripMarket = await db.Trips
-                .Where(t => t.Id == req.TripId)
-                .Select(t => t.Market)
-                .FirstOrDefaultAsync(ct);
-            if (tripMarket is not null) market = tripMarket;
-        }
+        var about = await SubjectAsync(cmd.UserId, req.TripId, ct);
+        var market = about?.Market ?? "ci";
 
         var incident = new SosIncident
         {
@@ -57,6 +50,8 @@ public class TriggerSosHandler(IApplicationDbContext db, IRealtimeService realti
             Lat    = (decimal)req.Lat,
             Lng    = (decimal)req.Lng,
             TripId = req.TripId,
+            SubjectType = about?.Type,
+            SubjectId   = about?.Id,
             Notes  = req.Note,
             Market = market
         };
@@ -100,6 +95,28 @@ public class TriggerSosHandler(IApplicationDbContext db, IRealtimeService realti
         return new SosDto(incident.Id, incident.Status.ToString().ToLower(),
             incident.Source, (double)incident.Lat, (double)incident.Lng,
             incident.TripId, await SosNumber.ForAsync(db, incident.Market, ct), incident.CreatedAt);
+    }
+
+    /// <summary>
+    /// The app sends no id from a shared ride, so take the seat the person is on now.
+    /// Looking this up must never stop an alert.
+    /// </summary>
+    private async Task<ShareSubject?> SubjectAsync(string userId, string? id, CancellationToken ct)
+    {
+        try
+        {
+            if (!string.IsNullOrEmpty(id)) return await ShareSubject.FindAsync(db, id, ct);
+            var seat = await db.CoRideBookings.AsNoTracking().Include(b => b.Listing)
+                .Where(b => b.RiderId == userId &&
+                    (b.Status == CoRideBookingStatus.InRide || b.Status == CoRideBookingStatus.DriverArriving))
+                .OrderByDescending(b => b.BoardedAt).FirstOrDefaultAsync(ct);
+            return seat is null ? null : ShareSubject.From(seat);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            logger.LogError(e, "SOS from {UserId}: could not find the trip it is about", userId);
+            return null;
+        }
     }
 }
 

@@ -256,7 +256,8 @@ public class TripWatch(
             var incident = new SosIncident
             {
                 UserId = check.OwnerId, Source = CheckSource, Type = SosType.Other, Market = ride.Market,
-                TripId = ride.TripId, Lat = car?.LastLat ?? check.Lat, Lng = car?.LastLng ?? check.Lng,
+                TripId = ride.TripId, SubjectType = ride.Type, SubjectId = ride.Id,
+                Lat = car?.LastLat ?? check.Lat, Lng = car?.LastLng ?? check.Lng,
                 Notes = (check.Reason == "stopped" ? "Car stopped for a long time." : "Car left its route.") +
                         $" The rider did not answer \"Are you OK?\". Trip {ride.Code}.",
             };

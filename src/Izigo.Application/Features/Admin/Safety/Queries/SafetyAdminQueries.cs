@@ -4,6 +4,7 @@ using Izigo.Application.Features.Admin.Zones;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Application.Common.Settings;
+using Izigo.Application.Features.Sharing.Helpers;
 using Izigo.Domain.Enums;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -20,7 +21,8 @@ public record SosIncidentRowDto(
     string? AcknowledgedByStaffId, DateTime? AcknowledgedAt,
     double? ResponseSeconds, string? Outcome, string? AuthorityName,
     string? AuthorityReference = null, string? AcknowledgedByName = null,
-    string? Note = null, string? TripCode = null, string? Zone = null);
+    string? Note = null, string? TripCode = null, string? Zone = null,
+    string? SubjectType = null, string? SubjectId = null);
 
 public record SosPersonDto(string Name, string? Phone, string? Vehicle = null, string? Plate = null);
 
@@ -35,7 +37,14 @@ public record SosIncidentDetailDto(
     IEnumerable<LocationPointDto> LocationTrail,
     IEnumerable<EmergencyContactDto> EmergencyContacts,
     string? PersonPhone, SosPersonDto? Rider, SosPersonDto? Driver,
-    IEnumerable<SosStaffNoteDto> StaffNotes);
+    IEnumerable<SosStaffNoteDto> StaffNotes,
+    // Who the ride was booked by, when the person in the car is someone else.
+    SosPersonDto? BookedBy = null,
+    // The page staff can open: the trip, the package, or the shared ride the seat is on.
+    string? OpenType = null, string? OpenId = null,
+    // Links the family can still open, so staff know who sees the red page.
+    int Following = 0,
+    TripCheckRowDto? Check = null);
 
 internal static class SosText
 {
@@ -90,7 +99,8 @@ public class GetSosIncidentsHandler(IApplicationDbContext db)
                 s.Id, s.Type, s.Source, s.Status, s.TripId, s.UserId,
                 s.Lat, s.Lng, s.Market, s.CreatedAt,
                 s.AcknowledgedByStaffId, s.AcknowledgedAt,
-                s.Outcome, s.AuthorityName, s.AuthorityReference, s.Notes
+                s.Outcome, s.AuthorityName, s.AuthorityReference, s.Notes,
+                s.SubjectType, s.SubjectId
             })
             .ToListAsync(ct);
 
@@ -121,7 +131,7 @@ public class GetSosIncidentsHandler(IApplicationDbContext db)
                 responseSeconds, s.Outcome, s.AuthorityName, s.AuthorityReference,
                 staff.GetValueOrDefault(s.AcknowledgedByStaffId ?? ""), s.Notes,
                 codes.GetValueOrDefault(s.TripId ?? "") ?? SosText.CodeIn(s.Notes),
-                zones.Of(s.Lat, s.Lng)?.Name);
+                zones.Of(s.Lat, s.Lng)?.Name, s.SubjectType, s.SubjectId);
         }).ToArray();
 
         var facets = new Dictionary<string, Dictionary<string, int>>
@@ -142,7 +152,8 @@ public class GetSosIncidentsHandler(IApplicationDbContext db)
 
 public record GetSosIncidentDetailQuery(string IncidentId) : IRequest<SosIncidentDetailDto?>;
 
-public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsSettings> opsOptions)
+public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsSettings> opsOptions,
+    IOptions<SafetySettings> safety)
     : IRequestHandler<GetSosIncidentDetailQuery, SosIncidentDetailDto?>
 {
     public async Task<SosIncidentDetailDto?> Handle(GetSosIncidentDetailQuery req, CancellationToken ct)
@@ -154,7 +165,8 @@ public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsS
                 s.Id, s.Type, s.Source, s.Status, s.TripId, s.UserId,
                 s.Lat, s.Lng, s.Market, s.CreatedAt,
                 s.AcknowledgedByStaffId, s.AcknowledgedAt,
-                s.Outcome, s.Notes, s.AuthorityName, s.AuthorityReference
+                s.Outcome, s.Notes, s.AuthorityName, s.AuthorityReference,
+                s.SubjectType, s.SubjectId
             })
             .FirstOrDefaultAsync(ct);
 
@@ -174,24 +186,24 @@ public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsS
         var staff = await SosText.StaffNamesAsync(db,
             notes.Select(n => (string?)n.StaffId).Append(incident.AcknowledgedByStaffId), ct);
 
-        var trip = incident.TripId is null ? null : await db.Trips
-            .Where(t => t.Id == incident.TripId)
-            .Select(t => new { t.Code, t.RiderId, t.DriverId, t.ForSomeoneElseName, t.ForSomeoneElsePhone })
-            .FirstOrDefaultAsync(ct);
+        // Alerts from before the type was saved only have a trip id.
+        var about = incident.SubjectId is not null
+            ? await ShareSubject.LoadAsync(db, incident.SubjectType!, incident.SubjectId, ct)
+            : incident.TripId is null ? null : await ShareSubject.FindAsync(db, incident.TripId, ct);
 
         // Who to call. The passenger comes first when the ride was booked for someone else.
-        SosPersonDto? rider = null, driver = null;
-        if (trip is not null)
+        SosPersonDto? rider = null, driver = null, bookedBy = null;
+        if (about is not null)
         {
-            rider = !string.IsNullOrWhiteSpace(trip.ForSomeoneElseName)
-                ? new SosPersonDto(trip.ForSomeoneElseName, trip.ForSomeoneElsePhone)
-                : await db.Users.Where(u => u.Id == trip.RiderId)
-                    .Select(u => new SosPersonDto((u.FirstName + " " + u.LastName).Trim(), u.Phone, null, null))
-                    .FirstOrDefaultAsync(ct);
+            rider = await db.Users.Where(u => u.Id == about.OwnerId)
+                .Select(u => new SosPersonDto((u.FirstName + " " + u.LastName).Trim(), u.Phone, null, null))
+                .FirstOrDefaultAsync(ct);
+            if (!string.IsNullOrWhiteSpace(about.PassengerName))
+                (bookedBy, rider) = (rider, new SosPersonDto(about.PassengerName, about.PassengerPhone));
 
             // A trip can hold the driver's profile id or their user id.
-            var profile = trip.DriverId is null ? null : await db.DriverProfiles
-                .Where(d => d.Id == trip.DriverId || d.UserId == trip.DriverId)
+            var profile = about.DriverId is null ? null : await db.DriverProfiles
+                .Where(d => d.Id == about.DriverId || d.UserId == about.DriverId)
                 .Select(d => new { d.Id, d.UserId, d.User.FirstName, d.User.LastName, d.User.Phone })
                 .FirstOrDefaultAsync(ct);
             if (profile is not null)
@@ -203,6 +215,12 @@ public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsS
             }
         }
 
+        var following = about is null || !about.IsOpen(DateTime.UtcNow, safety.Value.ShareClosesAfterMinutes) &&
+                        incident.Status == SosStatus.Resolved ? 0
+            : await db.TripShares.CountAsync(s => s.SubjectId == about.Id && s.RevokedAt == null, ct);
+        var check = await db.TripSafetyChecks.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.SosIncidentId == incident.Id, ct);
+
         var row = new SosIncidentRowDto(
             incident.Id, incident.Type.ToString().ToLower(), incident.Source,
             incident.Status.ToString().ToLower(), incident.TripId, incident.UserId,
@@ -211,27 +229,22 @@ public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsS
             incident.AcknowledgedByStaffId, incident.AcknowledgedAt,
             responseSeconds, incident.Outcome, incident.AuthorityName, incident.AuthorityReference,
             staff.GetValueOrDefault(incident.AcknowledgedByStaffId ?? ""), incident.Notes,
-            trip?.Code ?? SosText.CodeIn(incident.Notes),
-            (await NearestZone.LoadAsync(db, incident.Market, ct)).Of(incident.Lat, incident.Lng)?.Name);
+            about?.Code ?? SosText.CodeIn(incident.Notes),
+            (await NearestZone.LoadAsync(db, incident.Market, ct)).Of(incident.Lat, incident.Lng)?.Name,
+            about?.Type ?? incident.SubjectType, about?.Id ?? incident.SubjectId);
 
         // Driver GPS trail around the SOS — 5 min before to 30 min after
         IEnumerable<LocationPointDto> trail = [];
-        if (incident.TripId is not null)
+        if (about?.DriverId is not null)
         {
-            var driverId = await db.Trips
-                .Where(t => t.Id == incident.TripId)
-                .Select(t => t.DriverId)
-                .FirstOrDefaultAsync(ct);
-
-            var ids = driverId is null ? [] : await DriverKeys.BothAsync(db, driverId, ct);
-            if (driverId is not null)
-                trail = await db.DriverLocationPoints
-                    .Where(p => ids.Contains(p.DriverId) &&
-                                p.RecordedAt >= incident.CreatedAt.AddMinutes(-opsOptions.Value.SosTrailBeforeMinutes) &&
-                                p.RecordedAt <= incident.CreatedAt.AddMinutes(opsOptions.Value.SosTrailAfterMinutes))
-                    .OrderBy(p => p.RecordedAt)
-                    .Select(p => new LocationPointDto(p.Lat, p.Lng, p.RecordedAt))
-                    .ToListAsync(ct);
+            var ids = await DriverKeys.BothAsync(db, about.DriverId, ct);
+            var from = incident.CreatedAt.AddMinutes(-opsOptions.Value.SosTrailBeforeMinutes);
+            var to   = incident.CreatedAt.AddMinutes(opsOptions.Value.SosTrailAfterMinutes);
+            trail = await db.DriverLocationPoints
+                .Where(p => ids.Contains(p.DriverId) && p.RecordedAt >= from && p.RecordedAt <= to)
+                .OrderBy(p => p.RecordedAt)
+                .Select(p => new LocationPointDto(p.Lat, p.Lng, p.RecordedAt))
+                .ToListAsync(ct);
         }
 
         var contacts = await db.EmergencyContacts
@@ -240,7 +253,9 @@ public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsS
             .ToListAsync(ct);
 
         return new SosIncidentDetailDto(row, trail, contacts, user?.Phone, rider, driver,
-            notes.Select(n => new SosStaffNoteDto(staff.GetValueOrDefault(n.StaffId, "Staff"), n.CreatedAt, n.Text)).ToList());
+            notes.Select(n => new SosStaffNoteDto(staff.GetValueOrDefault(n.StaffId, "Staff"), n.CreatedAt, n.Text)).ToList(),
+            bookedBy, about?.Type, about is { Type: ShareSubject.CoRideType } ? about.JobId : about?.Id,
+            following, check is null ? null : TripCheckRowDto.From(check));
     }
 }
 

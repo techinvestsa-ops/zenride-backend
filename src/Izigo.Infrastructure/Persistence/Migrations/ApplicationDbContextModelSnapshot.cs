@@ -2438,6 +2438,12 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
+                    b.Property<string>("SubjectId")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SubjectType")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("TripId")
                         .HasColumnType("nvarchar(450)");
 
@@ -3094,6 +3100,8 @@ namespace Izigo.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CreatedAt");
+
                     b.HasIndex("SubjectId");
 
                     b.HasIndex("OwnerId", "CreatedAt");
@@ -3149,6 +3157,9 @@ namespace Izigo.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTime?>("RevokedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("RevokedByStaffId")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("RoutePolyline")
                         .HasColumnType("nvarchar(max)");

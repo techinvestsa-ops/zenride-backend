@@ -1,3 +1,5 @@
+using Izigo.Application.Features.Admin.Safety.Commands;
+using Izigo.Application.Features.Admin.Safety.Queries;
 using Izigo.Application.Features.Admin.Trips.Commands;
 using Izigo.Application.Features.Admin.Trips.Queries;
 using Microsoft.AspNetCore.Authorization;
@@ -68,6 +70,38 @@ public class TripsAdminController : AdminBaseController
             return NotFound(new { success = false, error = new { code = "TRIP_NOT_FOUND" } });
 
         return Ok(new { success = true, data = dto });
+    }
+
+    /// <summary>Who follows this trip and every "Are you OK?" on it. Takes a trip, shared ride seat or package id.</summary>
+    [HttpGet("{id}/shares")]
+    public async Task<IActionResult> GetTripShares(string id, CancellationToken ct = default)
+    {
+        var check = CheckPermission("trips.view");
+        if (check is not null) return check;
+
+        var dto = await Mediator.Send(new GetTripSafetyQuery(id), ct);
+        return dto is null
+            ? NotFound(new { success = false, error = new { code = "TRIP_NOT_FOUND" } })
+            : Ok(new { success = true, data = dto });
+    }
+
+    /// <summary>Stops the links of a trip when the rider asks support to. Needs a reason; the rider is told.</summary>
+    [HttpPost("{id}/shares/stop")]
+    public async Task<IActionResult> StopTripShares(string id, [FromBody] StopTripSharesRequest req, CancellationToken ct = default)
+    {
+        var check = CheckPermission("safety.write");
+        if (check is not null) return check;
+
+        if (string.IsNullOrWhiteSpace(req.Reason))
+            return BadRequest(new { success = false, error = new { code = "REASON_REQUIRED" } });
+
+        var result = await Mediator.Send(new StopTripSharingCommand(
+            id, req.ShareId, req.Reason.Trim(), StaffId, CurrentStaff.Email ?? StaffId), ct);
+        if (!result.Success)
+            return result.ErrorCode == "TRIP_NOT_FOUND"
+                ? NotFound(new { success = false, error = new { code = result.ErrorCode } })
+                : Conflict(new { success = false, error = new { code = result.ErrorCode } });
+        return Ok(new { success = true });
     }
 
     /// <summary>Issues a full or partial refund for a completed trip. Requires trips.refund permission and an Idempotency-Key.</summary>
@@ -168,3 +202,5 @@ public class TripsAdminController : AdminBaseController
 
 public record RefundTripRequest(long? Amount, string Reason, string? Destination, bool RecoverFromDriver = false);
 public record AdjustFareRequest(long NewTotal, string Reason);
+
+public record StopTripSharesRequest(string? Reason, string? ShareId);

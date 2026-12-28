@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Sharing.Helpers;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
@@ -26,7 +27,10 @@ public record RiderDetailDto(
     string? PhotoUrl, string Language, DateTime JoinedAt, string Status,
     RiderCountersDto Counters, IEnumerable<TripListRowDto> RecentTrips,
     IEnumerable<object> WalletLedger, IEnumerable<object> Devices,
-    RiderFlagDto Flag, IEnumerable<object> Referrals);
+    RiderFlagDto Flag, IEnumerable<object> Referrals, RiderSafetyDto? Safety = null);
+
+/// <summary>What the rider chose. Names and numbers of contacts stay out of here.</summary>
+public record RiderSafetyDto(int TrustedContacts, string AutoShare, bool ArrivedMessage, bool TripCheck);
 
 public record RiderDeviceDto(string DeviceId, string? Model, string? OsVersion, string Platform,
     string? AppVersion, DateTime LastSeenAt, bool HasPushToken, bool IsDuplicateDevice);
@@ -257,6 +261,7 @@ public class GetAdminRiderDetailHandler(IApplicationDbContext db)
             .ToListAsync(ct);
 
         var currency = wallet?.Currency ?? MarketMoney.DefaultCurrency;
+        var prefs = await SafetyPrefs.ForAsync(db, req.RiderId, ct);
 
         return new RiderDetailDto(
             user.Id,
@@ -279,7 +284,9 @@ public class GetAdminRiderDetailHandler(IApplicationDbContext db)
             ledger,
             deviceDtos,
             new RiderFlagDto(user.IsFlagged, user.FlagReason, user.FlagSeverity),
-            referrals.Cast<object>());
+            referrals.Cast<object>(),
+            new RiderSafetyDto(await db.EmergencyContacts.CountAsync(c => c.UserId == req.RiderId, ct),
+                prefs.AutoShare, prefs.ArrivedMessage, prefs.TripCheck));
     }
 }
 
@@ -294,7 +301,7 @@ public class GetRiderTripsHandler(IMediator mediator) : IRequestHandler<GetRider
     public Task<object> Handle(GetRiderTripsQuery req, CancellationToken ct)
         => mediator.Send(new GetAdminTripsQuery(
             req.Market, null, null, null, null, null,
-            req.RiderId, null, null, null, null, null, req.Page, req.PerPage), ct);
+            null, req.RiderId, null, null, null, null, req.Page, req.PerPage), ct);
 }
 
 // ── GET /admin/riders/{id}/devices ────────────────────────────────────────────

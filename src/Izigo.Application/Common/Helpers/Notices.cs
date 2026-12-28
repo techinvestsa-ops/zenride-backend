@@ -90,6 +90,8 @@ internal static class NoticesFr
         ["Are you OK?"] = "Tout va bien ?",
         ["The car has been stopped for a while. Tap to answer."] = "La voiture est arrêtée depuis un moment. Touchez pour répondre.",
         ["The car has left the planned route. Tap to answer."] = "La voiture a quitté l'itinéraire prévu. Touchez pour répondre.",
+        ["Trip sharing stopped"] = "Partage du trajet arrêté",
+        ["Our team stopped it for you. If you did not ask for this, contact support."] = "Notre équipe l'a arrêté pour vous. Si vous ne l'avez pas demandé, contactez l'assistance.",
         ["Someone following your trip"] = "Quelqu'un suit votre trajet",
         ["I see you"] = "Je te vois",
         ["Call me"] = "Appelle-moi",

@@ -37,6 +37,7 @@ public record ShareSubject
     public string? Polyline { get; init; }
 
     public string? PassengerName { get; init; }
+    public string? PassengerPhone { get; init; }
     public string? StartPin { get; init; }
 
     public DateTime? AssignedAt { get; init; }
@@ -79,20 +80,23 @@ public record ShareSubject
         }
     }
 
-    /// <summary>The rider's own trip, seat or package. Takes any id the app has for it.</summary>
-    public static async Task<ShareSubject> OwnedAsync(
-        IApplicationDbContext db, string ownerId, string id, CancellationToken ct)
+    /// <summary>The trip, seat or package behind any id the apps or the dashboard have for it.</summary>
+    public static async Task<ShareSubject?> FindAsync(IApplicationDbContext db, string id, CancellationToken ct)
     {
-        var trip = await db.Trips.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id && t.RiderId == ownerId, ct);
+        var trip = await db.Trips.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, ct);
         if (trip is { Vertical: not Vertical.Package }) return From(trip);
 
         var packageId = trip is null ? id : await db.Packages
             .Where(p => p.QuoteId == trip.QuoteId).Select(p => p.Id).FirstOrDefaultAsync(ct) ?? id;
-        var found = await LoadAsync(db, CoRideType, id, ct) ?? await LoadAsync(db, PackageType, packageId, ct);
-        return found is not null && found.OwnerId == ownerId
+        return await LoadAsync(db, CoRideType, id, ct) ?? await LoadAsync(db, PackageType, packageId, ct);
+    }
+
+    /// <summary>The rider's own trip, seat or package.</summary>
+    public static async Task<ShareSubject> OwnedAsync(
+        IApplicationDbContext db, string ownerId, string id, CancellationToken ct) =>
+        await FindAsync(db, id, ct) is { } found && found.OwnerId == ownerId
             ? found
             : throw new KeyNotFoundException("Trip not found.");
-    }
 
     public static ShareSubject From(Trip t)
     {
@@ -113,7 +117,7 @@ public record ShareSubject
             PickupLat = (double)t.PickupLat, PickupLng = (double)t.PickupLng, PickupLabel = t.PickupLabel,
             DropoffLat = (double)t.DropoffLat, DropoffLng = (double)t.DropoffLng, DropoffLabel = t.DropoffLabel,
             StopsJson = t.StopsJson, Polyline = t.EncodedPolyline,
-            PassengerName = t.ForSomeoneElseName,
+            PassengerName = t.ForSomeoneElseName, PassengerPhone = t.ForSomeoneElsePhone,
             StartPin = t.JobState == JobState.ArrivedAtPickup ? t.StartOtp : null,
             AssignedAt = t.AssignedAt, AtPickupAt = t.ArrivedAt, StartedAt = t.StartedAt,
             EndedAt = RideProjector.IsTerminal(t.JobState) && t.JobState != JobState.RejectedByDriver

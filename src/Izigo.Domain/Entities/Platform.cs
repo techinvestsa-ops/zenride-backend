@@ -104,8 +104,12 @@ public class SosIncident : BaseEntity
 {
     public SosIncident() => Id = EntityId.ForSosIncident();
     public string? TripId { get; set; }
+
+    /// <summary>What it is about: trip | co_ride (one seat) | package. A shared ride has no trip id.</summary>
+    public string? SubjectType { get; set; }
+    public string? SubjectId { get; set; }
     public string UserId { get; set; } = string.Empty;
-    public string Source { get; set; } = string.Empty; // rider | driver
+    public string Source { get; set; } = string.Empty; // rider | driver | trip_check
     public SosType Type { get; set; }
     public SosStatus Status { get; set; } = SosStatus.Active;
     public decimal Lat { get; set; }

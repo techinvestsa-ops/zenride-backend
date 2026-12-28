@@ -35,6 +35,8 @@ public class TripShare : BaseEntity
     public int TextAttempts { get; set; }
 
     public DateTime? RevokedAt { get; set; }
+    /// <summary>Set when our team closed the link. Empty when the rider did.</summary>
+    public string? RevokedByStaffId { get; set; }
     public DateTime? FirstViewedAt { get; set; }
     public DateTime? LastViewedAt { get; set; }
 

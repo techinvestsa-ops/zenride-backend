@@ -104,6 +104,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         modelBuilder.Entity<TripShare>().HasIndex(s => s.SubjectId);
         modelBuilder.Entity<TripSafetyCheck>().HasIndex(c => new { c.OwnerId, c.CreatedAt });
         modelBuilder.Entity<TripSafetyCheck>().HasIndex(c => c.SubjectId);
+        modelBuilder.Entity<TripSafetyCheck>().HasIndex(c => c.CreatedAt);
 
         // ── Lost-update protection ──────────────────────────────────────────
         // An UPDATE only applies if these still hold what was read. Otherwise two

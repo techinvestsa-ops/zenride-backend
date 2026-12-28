@@ -1,6 +1,7 @@
 using Izigo.Application.Features.Admin.Zones;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Helpers;
+using Izigo.Application.Features.Admin.Safety.Queries;
 using Izigo.Application.Common.Models;
 using Izigo.Application.Features.Admin.Ops.Queries;
 using Izigo.Application.Features.Admin.Trips.Queries;
@@ -40,7 +41,10 @@ public record DriverDetailDto(
     DateTime JoinedAt, string KycStatus, bool IsOnline,
     DriverVehicleDto? Vehicle, IEnumerable<string> VerticalsAllowed,
     DriverPerformanceDto Performance, DriverMoneyDto Money,
-    IEnumerable<DriverDocumentDto> Documents);
+    IEnumerable<DriverDocumentDto> Documents, DriverChecksDto? TripChecks = null);
+
+/// <summary>"Are you OK?" questions asked on this driver's trips.</summary>
+public record DriverChecksDto(int Days, int Asked, int Stopped, int OffRoute, int SentToTeam);
 
 public record DriverJobRowDto(string Id, string Code, string Vertical,
     string PickupLabel, string DropoffLabel, long DriverEarnings, long Commission,
@@ -295,7 +299,7 @@ public class GetAdminDriverDetailHandler(IApplicationDbContext db)
                 driverWallet?.PendingCashSettlement ?? 0,
                 lifetimeEarnings, await MarketMoney.CurrencyAsync(db, ct),
                 payoutAccountMasked, payoutMethod?.Method),
-            docs);
+            docs, await TripCheckNumbers.ForDriverAsync(db, ids, ct));
     }
 }
 

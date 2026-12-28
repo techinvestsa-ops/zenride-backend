@@ -117,5 +117,7 @@ public enum AuditAction
     PaymentRefund, PaymentRetry, PaymentReplayWebhook, PaymentMarkReconciled,
     CashSettlementRecord,
     CouponChange, IncentiveChange, ReferralConfigChange,
-    SupportTicketAction, BroadcastAction
+    SupportTicketAction, BroadcastAction,
+    // Stored as numbers: only ever add at the end.
+    TripSharingStop
 }

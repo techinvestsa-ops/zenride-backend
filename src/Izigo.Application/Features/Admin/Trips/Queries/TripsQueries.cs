@@ -17,7 +17,8 @@ public record TripListDriverDto(string Id, string Name, string? Plate = null, st
 public record TripListRowDto(string Id, string Code, string Vertical, TripListRiderDto Rider,
     TripListDriverDto? Driver, string Route, decimal? DistanceKm, long FareGross, string Currency,
     string PaymentMethod, string Status, DateTime CreatedAt,
-    long Commission = 0, decimal CommissionRate = 0, string? PaymentStatus = null, int? DurationMin = null);
+    long Commission = 0, decimal CommissionRate = 0, string? PaymentStatus = null, int? DurationMin = null,
+    string? BookedFor = null);
 
 public record TripDetailRiderDto(string Id, string Name, string PhoneMasked);
 public record TripDetailDriverDto(string Id, string Name, string? Plate, decimal? Rating);
@@ -36,7 +37,11 @@ public record TripDetailDto(
     decimal? DistanceKm, int? DurationMin,
     TripDetailFareDto Fare, TripDetailSettlementDto Settlement,
     TripDetailPaymentDto Payment, TripDetailRatingsDto Ratings,
-    IEnumerable<TripStateHistoryDto> StateHistory, IEnumerable<string> ActionsAllowed);
+    IEnumerable<TripStateHistoryDto> StateHistory, IEnumerable<string> ActionsAllowed,
+    TripPassengerDto? BookedFor = null);
+
+/// <summary>The person in the car, when the rider booked for someone else.</summary>
+public record TripPassengerDto(string Name, string PhoneMasked);
 
 public record TripRouteDto(string TripId, string? EncodedPolyline, LocationPoint[] GpsPoints);
 public record LocationPoint(decimal Lat, decimal Lng, DateTime RecordedAt);
@@ -111,7 +116,8 @@ public class GetAdminTripsHandler(IApplicationDbContext db) : IRequestHandler<Ge
                 t.PickupLabel, t.DropoffLabel,
                 t.DistanceM, t.FareGross, t.Currency,
                 t.PaymentMethod, t.CreatedAt,
-                t.CommissionAmount, t.CommissionRate, t.DurationS, t.PaymentId
+                t.CommissionAmount, t.CommissionRate, t.DurationS, t.PaymentId,
+                t.ForSomeoneElseName
             })
             .ToListAsync(ct);
 
@@ -156,7 +162,8 @@ public class GetAdminTripsHandler(IApplicationDbContext db) : IRequestHandler<Ge
                 AdminTripDrivers.DisplayState(t.JobState, lastOffered.ContainsKey(t.Id)),
                 t.CreatedAt, t.CommissionAmount, t.CommissionRate,
                 payments.GetValueOrDefault(t.PaymentId ?? ""),
-                t.DurationS.HasValue ? (int)Math.Round(t.DurationS.Value / 60m) : null);
+                t.DurationS.HasValue ? (int)Math.Round(t.DurationS.Value / 60m) : null,
+                t.ForSomeoneElseName);
         }).ToArray();
 
         var meta = new AdminPagedMeta(req.Page, perPage, total, lastPage, facets);
@@ -252,7 +259,9 @@ public class GetAdminTripDetailHandler(IApplicationDbContext db)
                 payment?.Gateway),
             new TripDetailRatingsDto(trip.RatingByRider, trip.RatingByDriver),
             stateHistory,
-            actionsAllowed);
+            actionsAllowed,
+            string.IsNullOrWhiteSpace(trip.ForSomeoneElseName) ? null : new TripPassengerDto(
+                trip.ForSomeoneElseName, GetLiveOpsHandler.MaskPhone(trip.ForSomeoneElsePhone ?? "")));
     }
 
     private static string[] BuildActionsAllowed(Domain.Entities.Trip trip)

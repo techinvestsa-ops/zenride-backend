@@ -75,7 +75,7 @@ public class SosDashboardTests
         db.Zones.Add(new Zone { Name = "Kaloum", Market = "ci", CenterLat = 9.51m, CenterLng = -13.71m, Status = "live" });
         await db.SaveChangesAsync();
 
-        var dto = await new GetSosIncidentDetailHandler(db, Options.Create(new OpsSettings()))
+        var dto = await new GetSosIncidentDetailHandler(db, Options.Create(new OpsSettings()), FakeServices.Options<SafetySettings>())
             .Handle(new GetSosIncidentDetailQuery(alert.Id), default);
 
         dto!.Incident.Note.Should().Be(Why);
@@ -96,7 +96,7 @@ public class SosDashboardTests
         db.SosIncidents.Add(alert);
         await db.SaveChangesAsync();
 
-        var dto = await new GetSosIncidentDetailHandler(db, Options.Create(new OpsSettings()))
+        var dto = await new GetSosIncidentDetailHandler(db, Options.Create(new OpsSettings()), FakeServices.Options<SafetySettings>())
             .Handle(new GetSosIncidentDetailQuery(alert.Id), default);
 
         dto!.Rider!.Name.Should().Be("Mariama");

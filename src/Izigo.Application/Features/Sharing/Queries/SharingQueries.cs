@@ -35,7 +35,7 @@ internal static class OpenShare
     }
 
     /// <summary>An SOS someone raised. Our own unanswered checks are for the team, not a red page for the family.</summary>
-    private static Task<SosIncident?> ActiveSosAsync(IApplicationDbContext db, ShareSubject s, CancellationToken ct) =>
+    public static Task<SosIncident?> ActiveSosAsync(IApplicationDbContext db, ShareSubject s, CancellationToken ct) =>
         s.DriverId is null ? Task.FromResult<SosIncident?>(null) : db.SosIncidents.AsNoTracking()
             .Where(i => i.Status != SosStatus.Resolved && i.Source != TripWatch.CheckSource &&
                 ((s.TripId != null && i.TripId == s.TripId) ||

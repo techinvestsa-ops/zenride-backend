@@ -16,7 +16,8 @@ public record LiveJobRiderDto(string Id, string Name, string PhoneMasked);
 public record LiveJobDriverDto(string Id, string Name, string? Plate);
 public record LiveJobDto(string Id, string State, LiveJobRiderDto Rider, LiveJobDriverDto? Driver,
     string PickupLabel, string DropoffLabel, long FareGross, string Currency,
-    string PaymentMethod, DateTime CreatedAt, string Code = "", string Vertical = "ride");
+    string PaymentMethod, DateTime CreatedAt, string Code = "", string Vertical = "ride",
+    string? BookedFor = null);
 
 public record LiveOpsDto(
     IEnumerable<LiveJobDto> Jobs,
@@ -105,7 +106,7 @@ public class GetLiveOpsHandler(IApplicationDbContext db, IOptions<OpsSettings> o
                 t.PickupLabel, t.DropoffLabel,
                 t.FareGross, t.Currency,
                 t.PaymentMethod.ToString(),
-                t.CreatedAt, t.Code, t.Vertical.ToString().ToLower());
+                t.CreatedAt, t.Code, t.Vertical.ToString().ToLower(), t.ForSomeoneElseName);
         }).ToArray();
 
         var offersPending = trips.Count(t => t.JobState is JobState.Broadcasting or JobState.Offered);
