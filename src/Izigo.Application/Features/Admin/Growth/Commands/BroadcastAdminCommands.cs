@@ -25,6 +25,9 @@ public class CreateBroadcastHandler(IApplicationDbContext db, IAuditService audi
 {
     public async Task<BroadcastResult> Handle(CreateBroadcastCommand cmd, CancellationToken ct)
     {
+        // Texting a whole audience is not built. Saying "sent" would be worse than saying no.
+        if (cmd.Channel is not ("push" or "in_app")) return new(false, "SMS_NOT_AVAILABLE");
+
         var broadcast = new Broadcast
         {
             Audience      = cmd.Audience,
@@ -43,23 +46,23 @@ public class CreateBroadcastHandler(IApplicationDbContext db, IAuditService audi
             after: new { cmd.Audience, cmd.Channel, cmd.Title }, ct: ct);
         await db.SaveChangesAsync(ct);
 
-        if (cmd.ScheduledAt is null && cmd.Channel == "push")
+        if (cmd.ScheduledAt is null)
         {
             await Notices.KeepBroadcastAsync(db, broadcast, ct);
 
             // Send immediately — synchronous fan-out on the request thread for small audiences;
             // for large audiences consider also dispatching a background job.
-            var tokens = await ResolveTokensAsync(cmd.Audience, cmd.Market, ct);
+            var tokens = cmd.Channel == "in_app" ? [] : await ResolveTokensAsync(cmd.Audience, cmd.Market, ct);
             if (tokens.Count > 0)
             {
                 await push.SendBatchAsync(tokens, cmd.Title, cmd.Body,
                     "broadcast", cmd.DeepLink, ct: ct);
-                broadcast.SentAt         = DateTime.UtcNow;
                 broadcast.DeliveredCount = tokens.Count;
-                await db.SaveChangesAsync(ct);
             }
+            if (tokens.Count > 0 || cmd.Channel == "in_app") broadcast.SentAt = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
         }
-        else if (cmd.ScheduledAt.HasValue)
+        else
         {
             // Scheduled — create a job record and hand off to Hangfire
             var job = new BackgroundJob

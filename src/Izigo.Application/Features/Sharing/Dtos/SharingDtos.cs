@@ -62,7 +62,8 @@ public record TripShareDto(
 /// <summary>ContactIds: a private link each. Empty: one general link.</summary>
 public record CreateSharesRequest(string[]? ContactIds);
 
-public record SafetySettingsDto(string AutoShare, bool ArrivedMessage, bool TripCheck, bool TextsReady);
+public record SafetySettingsDto(string AutoShare, bool ArrivedMessage, bool TripCheck, bool TextsReady,
+    int NightFrom, int NightTo, bool TripChecksOn);
 public record UpdateSafetySettingsRequest(string? AutoShare, bool? ArrivedMessage, bool? TripCheck);
 
 public record TripCheckDto(

@@ -65,7 +65,8 @@ public class GetTripSafetyHandler(IApplicationDbContext db, IOptions<SafetySetti
         var staff = await SosText.StaffNamesAsync(db, shares.Select(s => s.RevokedByStaffId), ct);
 
         // An SOS keeps the family's page up after the trip, so those links still count as open.
-        var open = subject.IsOpen(now, safety.Value.ShareClosesAfterMinutes) ||
+        var rules = await SafetyRules.ForAsync(db, safety.Value, subject.Market, ct);
+        var open = subject.IsOpen(now, rules.ShareClosesAfterMinutes) ||
                    await OpenSharesAsync(subject, ct);
 
         var followers = shares.Select(s =>

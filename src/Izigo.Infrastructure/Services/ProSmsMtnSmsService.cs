@@ -20,6 +20,8 @@ public class ProSmsMtnSmsService(
         "DELIVERED_TO_HANDSET",
     };
 
+    public string Provider => "MTN ProSMS";
+
     public bool NotSetUp =>
         string.IsNullOrWhiteSpace(config["Sms:ApiUser"]) || string.IsNullOrWhiteSpace(config["Sms:ApiKey"]);
 

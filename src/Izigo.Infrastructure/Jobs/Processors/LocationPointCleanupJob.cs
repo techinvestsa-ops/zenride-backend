@@ -44,6 +44,9 @@ public class LocationPointCleanupJob(
         var sharesBefore = DateTime.UtcNow.AddDays(-30);
         await db.TripShares.Where(s => s.CreatedAt < sharesBefore).ExecuteDeleteAsync(ct);
 
+        var textsBefore = DateTime.UtcNow.AddDays(-90);
+        await db.TextMessages.Where(t => t.CreatedAt < textsBefore).ExecuteDeleteAsync(ct);
+
         logger.LogInformation(
             "[Cleanup] deleted {Count} idle driver location points older than {Days} days", total, days);
     }

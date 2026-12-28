@@ -1,7 +1,11 @@
 namespace Izigo.Application.Common.Settings;
 
+/// <summary>The server's own values. The dashboard can change them per market: read them through SafetyRules.</summary>
 public class SafetySettings
 {
+    /// <summary>Off: nobody is asked "Are you OK?", whatever the rider chose.</summary>
+    public bool TripChecksOn { get; set; } = true;
+
     /// <summary>How long a shared link keeps working after the trip ends.</summary>
     public int ShareClosesAfterMinutes { get; set; } = 30;
 

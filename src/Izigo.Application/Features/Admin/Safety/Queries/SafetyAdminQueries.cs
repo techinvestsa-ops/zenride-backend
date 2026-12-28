@@ -215,7 +215,8 @@ public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsS
             }
         }
 
-        var following = about is null || !about.IsOpen(DateTime.UtcNow, safety.Value.ShareClosesAfterMinutes) &&
+        var rules = await SafetyRules.ForAsync(db, safety.Value, incident.Market, ct);
+        var following = about is null || !about.IsOpen(DateTime.UtcNow, rules.ShareClosesAfterMinutes) &&
                         incident.Status == SosStatus.Resolved ? 0
             : await db.TripShares.CountAsync(s => s.SubjectId == about.Id && s.RevokedAt == null, ct);
         var check = await db.TripSafetyChecks.AsNoTracking()

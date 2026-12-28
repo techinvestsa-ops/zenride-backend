@@ -32,6 +32,7 @@ public interface IApplicationDbContext
     DbSet<CoRideBooking> CoRideBookings { get; }
     DbSet<Package> Packages { get; }
     DbSet<TripShare> TripShares { get; }
+    DbSet<TextMessage> TextMessages { get; }
     DbSet<TripSafetyCheck> TripSafetyChecks { get; }
 
     // Finance

@@ -41,6 +41,17 @@ public class PlatformConfig : BaseEntity
     public string? IosStoreUrl { get; set; }
     public string? AndroidStoreUrl { get; set; }
 
+    // The driver app has its own releases and its own store page. Empty = same as the rider app.
+    public string? DriverMinAppVersionIos { get; set; }
+    public string? DriverMinAppVersionAndroid { get; set; }
+    public string? DriverLatestAppVersionIos { get; set; }
+    public string? DriverLatestAppVersionAndroid { get; set; }
+    public string? DriverIosStoreUrl { get; set; }
+    public string? DriverAndroidStoreUrl { get; set; }
+
+    /// <summary>Trip sharing and "Are you OK?" limits set in the dashboard. Empty = the server's own.</summary>
+    public string? SafetyRulesJson { get; set; }
+
     // Referral configuration (JSON: { reward_referrer, reward_referred, qualification_trips, cap })
     public string? ReferralConfigJson { get; set; }
 
@@ -64,6 +75,13 @@ public class PlatformConfig : BaseEntity
     public int MaxConcurrentOffers { get; set; } = 5;
     public int LocationPingOnTripSeconds { get; set; } = 5;
     public int LocationPingIdleSeconds { get; set; } = 20;
+}
+
+/// <summary>One text message we tried to send. No number and no text: this only answers "is texting working?".</summary>
+public class TextMessage : BaseEntity
+{
+    public bool Sent { get; set; }
+    public string? Error { get; set; }
 }
 
 /// <summary>Slug-based content pages served via GET /pages/{slug}.</summary>

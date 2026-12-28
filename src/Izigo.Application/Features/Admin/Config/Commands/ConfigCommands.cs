@@ -148,12 +148,16 @@ public class UpdateMaintenanceHandler(IApplicationDbContext db, IAuditService au
                 config.MaintenanceModeRider  = isMaintenance || isReadOnly;
             if (cmd.App is null or "all" or "driver" or "both")
                 config.MaintenanceModeDriver = isMaintenance || isReadOnly;
-            config.MaintenanceMessage = cmd.Message;
+            var text = string.IsNullOrWhiteSpace(cmd.Message) ? null : cmd.Message.Trim();
+            // One message for both apps: opening one must not wipe it while the other is still closed.
+            var stillClosed = config.MaintenanceModeRider || config.MaintenanceModeDriver;
+            if (text is not null || !stillClosed || isMaintenance || isReadOnly)
+                config.MaintenanceMessage = stillClosed ? text : null;
         }
 
-        var after = new { Mode = cmd.Mode, cmd.Message };
+        var after = new { cmd.Mode, App = cmd.App ?? "all", cmd.Message };
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.MaintenanceChange,
-            "PlatformConfig", cmd.Market, cmd.Reason, before, after, ct: ct);
+            "PlatformConfig", cmd.Market, cmd.Reason, before, after, market: cmd.Market, ct: ct);
 
         await db.SaveChangesAsync(ct);
     }

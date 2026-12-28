@@ -72,7 +72,7 @@ internal sealed class SharingWorld : IDisposable
         FakeServices.AppSettings(), Safety, NullLogger<TripWatch>.Instance).RunAsync(at ?? DateTime.UtcNow, default);
 
     public Task<SafetySettingsDto> Settings(string? auto = null, bool? arrived = null, bool? check = null) =>
-        new UpdateSafetySettingsHandler(Db, Sms())
+        new UpdateSafetySettingsHandler(Db, Sms(), Safety)
             .Handle(new UpdateSafetySettingsCommand(Rider.Id, new UpdateSafetySettingsRequest(auto, arrived, check)), default);
 
     public void Drive(params (double MinutesAgo, double Lat, double Lng)[] points)

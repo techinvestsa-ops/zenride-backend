@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+using Izigo.Application.Features.Config.Queries;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Domain.Entities;
 using Izigo.Domain.Enums;
@@ -185,46 +187,57 @@ public record UpdateVersionConfigCommand(
     string Platform,   // ios | android
     string Latest, string Minimum, string Gate,
     string? StoreUrl,
-    string Market, string StaffId, string StaffName) : IRequest<ZoneCommandResult>;
+    string Market, string StaffId, string StaffName,
+    string App = "rider") : IRequest<ZoneCommandResult>;
 
-public class UpdateVersionConfigHandler(IApplicationDbContext db, IAuditService audit)
+public partial class UpdateVersionConfigHandler(IApplicationDbContext db, IAuditService audit)
     : IRequestHandler<UpdateVersionConfigCommand, ZoneCommandResult>
 {
     private static readonly HashSet<string> ValidGates =
         new(StringComparer.OrdinalIgnoreCase) { "none", "soft", "force" };
 
+    [GeneratedRegex(@"^\d{1,4}(\.\d{1,4}){1,2}$")]
+    private static partial Regex Version();
+
     public async Task<ZoneCommandResult> Handle(UpdateVersionConfigCommand cmd, CancellationToken ct)
     {
-        if (!ValidGates.Contains(cmd.Gate))
-            return new(false, "INVALID_GATE");
+        if (!ValidGates.Contains(cmd.Gate)) return new(false, "INVALID_GATE");
+        if (cmd.Platform is not ("ios" or "android")) return new(false, "INVALID_PLATFORM");
+        if (cmd.App is not ("rider" or "driver")) return new(false, "INVALID_APP");
+        var (minimum, latest) = (cmd.Minimum?.Trim() ?? "", cmd.Latest?.Trim() ?? "");
+        if (!Version().IsMatch(minimum) || !Version().IsMatch(latest)) return new(false, "INVALID_VERSION");
+        // Nobody could open the app: the version they are told to install does not exist.
+        if (GetVersionCheckHandler.CompareVersions(minimum, latest) > 0) return new(false, "MINIMUM_ABOVE_LATEST");
 
         var config = await db.PlatformConfigs.FirstOrDefaultAsync(c => c.Market == cmd.Market, ct);
         if (config is null) return new(false, "CONFIG_NOT_FOUND");
 
-        var before = new
-        {
-            config.MinAppVersionIos, config.LatestAppVersionIos,
-            config.MinAppVersionAndroid, config.LatestAppVersionAndroid
-        };
+        var ios = cmd.Platform == "ios";
+        var before = AppVersions.For(config, cmd.App, ios);
+        var store = cmd.StoreUrl is null ? before.StoreUrl : cmd.StoreUrl.Trim();
+        if (store == "") store = null;
+        if (store is not null && !(Uri.TryCreate(store, UriKind.Absolute, out var uri) && uri.Scheme == "https"))
+            return new(false, "INVALID_STORE_LINK");
+        // Without a link the "Update" button does nothing, and people are stuck.
+        if (store is null && GetVersionCheckHandler.CompareVersions(minimum, before.Minimum) > 0)
+            return new(false, "STORE_LINK_REQUIRED");
 
-        if (cmd.Platform.Equals("ios", StringComparison.OrdinalIgnoreCase))
+        switch (cmd.App, ios)
         {
-            config.MinAppVersionIos    = cmd.Minimum;
-            config.LatestAppVersionIos = cmd.Latest;
-            if (cmd.StoreUrl is not null) config.IosStoreUrl = cmd.StoreUrl;
+            case ("rider", true):
+                (config.MinAppVersionIos, config.LatestAppVersionIos, config.IosStoreUrl) = (minimum, latest, store); break;
+            case ("rider", false):
+                (config.MinAppVersionAndroid, config.LatestAppVersionAndroid, config.AndroidStoreUrl) = (minimum, latest, store); break;
+            case (_, true):
+                (config.DriverMinAppVersionIos, config.DriverLatestAppVersionIos, config.DriverIosStoreUrl) = (minimum, latest, store); break;
+            default:
+                (config.DriverMinAppVersionAndroid, config.DriverLatestAppVersionAndroid, config.DriverAndroidStoreUrl) = (minimum, latest, store); break;
         }
-        else if (cmd.Platform.Equals("android", StringComparison.OrdinalIgnoreCase))
-        {
-            config.MinAppVersionAndroid    = cmd.Minimum;
-            config.LatestAppVersionAndroid = cmd.Latest;
-            if (cmd.StoreUrl is not null) config.AndroidStoreUrl = cmd.StoreUrl;
-        }
-        else return new(false, "INVALID_PLATFORM");
 
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.ConfigChange,
             "PlatformConfig", config.Id,
-            reason: $"App version gate updated — {cmd.Platform}: min={cmd.Minimum} latest={cmd.Latest} gate={cmd.Gate}",
-            before: before, after: new { cmd.Platform, cmd.Minimum, cmd.Latest, cmd.Gate }, ct: ct);
+            reason: $"App versions, {cmd.App} {cmd.Platform}: oldest {minimum}, newest {latest}",
+            before: before, after: new AppVersions(minimum, latest, store), market: cmd.Market, ct: ct);
         await db.SaveChangesAsync(ct);
         return new(true, null);
     }

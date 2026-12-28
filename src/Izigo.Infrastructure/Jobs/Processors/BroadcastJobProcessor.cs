@@ -38,19 +38,19 @@ public class BroadcastJobProcessor(
                 return;
             }
 
-            if (broadcast.Channel == "push")
+            // Everyone gets it inside the app; only "in_app" stays silent on the phone.
             {
                 await Notices.KeepBroadcastAsync(db, broadcast, ct);
                 var cleanupDays = int.TryParse(config["Jobs:BroadcastCleanupDays"], out var cd) ? cd : 30;
-                var tokens = await ResolveTokensAsync(broadcast.Audience, broadcast.Market, db, ct, cleanupDays);
+                var tokens = broadcast.Channel == "in_app" ? [] : await ResolveTokensAsync(broadcast.Audience, broadcast.Market, db, ct, cleanupDays);
 
                 if (tokens.Count > 0)
                 {
                     await push.SendBatchAsync(tokens, broadcast.Title, broadcast.Body,
                         "broadcast", broadcast.DeepLink, ct: ct);
-                    broadcast.SentAt         = DateTime.UtcNow;
                     broadcast.DeliveredCount = tokens.Count;
                 }
+                if (tokens.Count > 0 || broadcast.Channel == "in_app") broadcast.SentAt = DateTime.UtcNow;
             }
 
             job.Status      = "completed";

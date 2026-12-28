@@ -19,9 +19,10 @@ internal static class SosNumber
     {
         var configured = await db.PlatformConfigs.Where(c => c.Market == market)
             .Select(c => c.SosPhone).FirstOrDefaultAsync(ct);
-        if (!string.IsNullOrWhiteSpace(configured)) return configured;
-        return market == "ng" ? "112" : "117";   // Nigeria : Guinea
+        return string.IsNullOrWhiteSpace(configured) ? Police(market) : configured;
     }
+
+    public static string Police(string market) => market == "ng" ? "112" : "117";   // Nigeria : Guinea
 }
 
 public record TriggerSosCommand(string UserId, TriggerSosRequest Request)

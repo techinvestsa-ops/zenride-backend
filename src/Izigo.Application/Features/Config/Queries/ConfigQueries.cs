@@ -13,6 +13,22 @@ namespace Izigo.Application.Features.Config.Queries;
 /// <param name="App">"rider" or "driver"; null (older builds) means either app's maintenance counts.</param>
 public record GetConfigQuery(string Market, string? App = null) : IRequest<ConfigDto>;
 
+/// <summary>Riders and drivers get different builds, so each app has its own versions and store page.</summary>
+internal record AppVersions(string Minimum, string Latest, string? StoreUrl)
+{
+    public static AppVersions For(Domain.Entities.PlatformConfig c, string? app, bool ios)
+    {
+        var rider = ios
+            ? new AppVersions(c.MinAppVersionIos, c.LatestAppVersionIos, c.IosStoreUrl)
+            : new AppVersions(c.MinAppVersionAndroid, c.LatestAppVersionAndroid, c.AndroidStoreUrl);
+        if (!string.Equals(app, "driver", StringComparison.OrdinalIgnoreCase)) return rider;
+        // Never the rider app's store page: a driver would install the wrong app.
+        return ios
+            ? new AppVersions(c.DriverMinAppVersionIos ?? rider.Minimum, c.DriverLatestAppVersionIos ?? rider.Latest, c.DriverIosStoreUrl)
+            : new AppVersions(c.DriverMinAppVersionAndroid ?? rider.Minimum, c.DriverLatestAppVersionAndroid ?? rider.Latest, c.DriverAndroidStoreUrl);
+    }
+}
+
 internal static class Maintenance
 {
     /// Each app has its own switch: closing the driver app must not lock riders out.
@@ -44,7 +60,8 @@ public class GetConfigHandler(IApplicationDbContext db) : IRequestHandler<GetCon
         catch { cancellationPolicy = new { }; }
 
         return new ConfigDto(
-            MinAppVersion: new MinAppVersionDto(cfg.MinAppVersionAndroid, cfg.MinAppVersionIos),
+            MinAppVersion: new MinAppVersionDto(
+                AppVersions.For(cfg, req.App, ios: false).Minimum, AppVersions.For(cfg, req.App, ios: true).Minimum),
             MaintenanceMode: Maintenance.IsOn(cfg, req.App),
             MaintenanceMessage: cfg.MaintenanceMessage,
             Currency: cfg.Currency,
@@ -91,13 +108,8 @@ public class GetVersionCheckHandler(IApplicationDbContext db)
         if (Maintenance.IsOn(cfg, req.App))
             return new VersionCheckDto("maintenance", null);
 
-        var (minVersion, storeUrl) = req.Platform.ToLower() == "ios"
-            ? (cfg.MinAppVersionIos, cfg.IosStoreUrl)
-            : (cfg.MinAppVersionAndroid, cfg.AndroidStoreUrl);
-
-        var latestVersion = req.Platform.ToLower() == "ios"
-            ? cfg.LatestAppVersionIos
-            : cfg.LatestAppVersionAndroid;
+        var (minVersion, latestVersion, storeUrl) =
+            AppVersions.For(cfg, req.App, req.Platform.Equals("ios", StringComparison.OrdinalIgnoreCase));
 
         var action = CompareVersions(req.Version, minVersion) < 0
             ? "force_update"
@@ -109,7 +121,7 @@ public class GetVersionCheckHandler(IApplicationDbContext db)
     }
 
     // Simple semver comparison: returns negative if a < b
-    private static int CompareVersions(string a, string b)
+    internal static int CompareVersions(string a, string b)
     {
         var aParts = a.Split('.').Select(p => int.TryParse(p, out var n) ? n : 0).ToArray();
         var bParts = b.Split('.').Select(p => int.TryParse(p, out var n) ? n : 0).ToArray();

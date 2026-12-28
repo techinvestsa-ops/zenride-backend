@@ -17,19 +17,20 @@ namespace Izigo.Application.Features.Sharing.Queries;
 internal static class OpenShare
 {
     /// <summary>The same answer for unknown, closed and finished links: a guess learns nothing.</summary>
-    public static async Task<(TripShare Share, ShareSubject Subject, SosIncident? Sos)> RequireAsync(
-        IApplicationDbContext db, string token, SafetySettings settings, CancellationToken ct)
+    public static async Task<(TripShare Share, ShareSubject Subject, SosIncident? Sos, SafetySettings Rules)> RequireAsync(
+        IApplicationDbContext db, string token, SafetySettings defaults, CancellationToken ct)
     {
         var share = string.IsNullOrWhiteSpace(token) || token.Length > 64 ? null
             : await db.TripShares.FirstOrDefaultAsync(s => s.Token == token && s.RevokedAt == null, ct);
         var subject = share is null ? null : await ShareSubject.LoadAsync(db, share.SubjectType, share.SubjectId, ct);
         if (share is not null && subject is not null)
         {
+            var rules = await SafetyRules.ForAsync(db, defaults, subject.Market, ct);
             var sos = await ActiveSosAsync(db, subject, ct);
             // While an SOS is running the page stays up, even if the trip was ended early.
-            if (subject.IsOpen(DateTime.UtcNow, settings.ShareClosesAfterMinutes) ||
+            if (subject.IsOpen(DateTime.UtcNow, rules.ShareClosesAfterMinutes) ||
                 sos is not null && subject.AssignedAt > DateTime.UtcNow.AddHours(-24))
-                return (share, subject, sos);
+                return (share, subject, sos, rules);
         }
         throw new KeyNotFoundException("This link has ended.");
     }
@@ -52,9 +53,8 @@ public class GetSharedTripHandler(IApplicationDbContext db, IRealtimeService rea
 {
     public async Task<SharedTripDto> Handle(GetSharedTripQuery req, CancellationToken ct)
     {
-        var settings = options.Value;
         var now = DateTime.UtcNow;
-        var (share, s, sos) = await OpenShare.RequireAsync(db, req.Token, settings, ct);
+        var (share, s, sos, rules) = await OpenShare.RequireAsync(db, req.Token, options.Value, ct);
 
         var firstView = share.FirstViewedAt is null;
         if (firstView || share.LastViewedAt < now.AddSeconds(-30))
@@ -105,7 +105,7 @@ public class GetSharedTripHandler(IApplicationDbContext db, IRealtimeService rea
             EmergencyNumber: await SosNumber.ForAsync(db, s.Market, ct),
             StartPin: share.Kind == "passenger" ? s.StartPin : null,
             ServerTime: now,
-            ClosesAt: s.EndedAt?.AddMinutes(settings.ShareClosesAfterMinutes));
+            ClosesAt: s.EndedAt?.AddMinutes(rules.ShareClosesAfterMinutes));
     }
 
     private static (int? Pickup, int? Arrival) Etas(ShareSubject s, List<TripStop> stops, SharedPositionDto? car)
@@ -157,15 +157,17 @@ public class GetTripSharesHandler(IApplicationDbContext db, IOptions<AppSettings
 
 // ── GET /safety/settings ──────────────────────────────────────────────────────
 
-public record GetSafetySettingsQuery(string UserId) : IRequest<SafetySettingsDto>;
+public record GetSafetySettingsQuery(string UserId, string Market = "ci") : IRequest<SafetySettingsDto>;
 
-public class GetSafetySettingsHandler(IApplicationDbContext db, ISmsService sms)
+public class GetSafetySettingsHandler(IApplicationDbContext db, ISmsService sms, IOptions<SafetySettings> safety)
     : IRequestHandler<GetSafetySettingsQuery, SafetySettingsDto>
 {
     public async Task<SafetySettingsDto> Handle(GetSafetySettingsQuery req, CancellationToken ct)
     {
         var p = await SafetyPrefs.ForAsync(db, req.UserId, ct);
-        return new SafetySettingsDto(p.AutoShare, p.ArrivedMessage, p.TripCheck, !sms.NotSetUp);
+        var rules = await SafetyRules.ForAsync(db, safety.Value, req.Market, ct);
+        return new SafetySettingsDto(p.AutoShare, p.ArrivedMessage, p.TripCheck, !sms.NotSetUp,
+            rules.NightStartsAtHour, rules.NightEndsAtHour, rules.TripChecksOn);
     }
 }
 

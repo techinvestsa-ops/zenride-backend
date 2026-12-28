@@ -7,6 +7,7 @@ using Izigo.Application.Features.Admin.Zones.Commands;
 using Izigo.Application.Features.Admin.Zones.Queries;
 using Izigo.Application.Features.Realtime.Dtos;
 using Izigo.Application.Common.Interfaces;
+using Izigo.Application.Common.Settings;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -143,7 +144,7 @@ public class PlatformAdminController : AdminBaseController
 
         var result = await Mediator.Send(new UpdateVersionConfigCommand(
             req.Platform, req.Latest, req.Minimum, req.Gate ?? "none", req.StoreUrl,
-            Market, StaffId, CurrentStaff.Email ?? StaffId), ct);
+            Market, StaffId, CurrentStaff.Email ?? StaffId, req.App ?? "rider"), ct);
 
         return result.ErrorCode switch
         {
@@ -186,6 +187,33 @@ public class PlatformAdminController : AdminBaseController
             req.Reason, StaffId, staffName), ct);
 
         return Ok(new { success = true, data = dto });
+    }
+
+    /// <summary>The numbers people call from the apps: SOS and support (config.write required, audited).</summary>
+    [HttpPut("api/v1/admin/config/contact")]
+    public async Task<IActionResult> UpdateContactNumbers(
+        [FromBody] UpdateContactNumbersRequest req, CancellationToken ct)
+    {
+        if (CheckPermission("config.write") is { } denied) return denied;
+        return Ok(new { success = true, data = await Mediator.Send(new UpdateContactNumbersCommand(
+            req.SosPhone, req.SupportPhone, Market, StaffId, CurrentStaff.Email ?? StaffId), ct) });
+    }
+
+    /// <summary>Limits for trip sharing and "Are you OK?" (config.write required, audited).</summary>
+    [HttpPut("api/v1/admin/config/safety")]
+    public async Task<IActionResult> UpdateSafetyRules([FromBody] SafetySettings req, CancellationToken ct)
+    {
+        if (CheckPermission("config.write") is { } denied) return denied;
+        return Ok(new { success = true, data = await Mediator.Send(new UpdateSafetyRulesCommand(
+            req, Market, StaffId, CurrentStaff.Email ?? StaffId), ct) });
+    }
+
+    /// <summary>Whether text messages work, and how many went out in the last 7 days.</summary>
+    [HttpGet("api/v1/admin/texting")]
+    public async Task<IActionResult> GetTexting(CancellationToken ct)
+    {
+        if (CheckPermission("config.view") is not null && CheckPermission("broadcasts.view") is { } denied) return denied;
+        return Ok(new { success = true, data = await Mediator.Send(new GetTextingQuery(), ct) });
     }
 
     // ── Feature Flags ─────────────────────────────────────────────────────────
@@ -242,6 +270,11 @@ public class PlatformAdminController : AdminBaseController
 
         if (string.IsNullOrWhiteSpace(req.Reason))
             return BadRequest(new { success = false, error = new { code = "REASON_REQUIRED" } });
+
+        if (req.Mode is not ("live" or "read_only" or "maintenance"))
+            return BadRequest(new { success = false, error = new { code = "INVALID_MODE" } });
+        if (req.App is not (null or "rider" or "driver" or "all" or "both"))
+            return BadRequest(new { success = false, error = new { code = "INVALID_APP" } });
 
         var staffName = CurrentStaff.Email ?? StaffId;
         await Mediator.Send(new UpdateMaintenanceCommand(
@@ -386,4 +419,5 @@ public record UpdateContentRequest(string? Fr, string? En, bool Publish = true, 
 public record CreateBannerRequest(string ImageUrl, string? DeepLink, string? Placement,
     DateTime? StartsAt, DateTime? EndsAt, int Order = 0);
 public record UpdateVersionConfigRequest(string Platform, string Latest, string Minimum,
-    string? Gate, string? StoreUrl);
+    string? Gate, string? StoreUrl, string? App = null);
+public record UpdateContactNumbersRequest(string? SosPhone, string? SupportPhone);

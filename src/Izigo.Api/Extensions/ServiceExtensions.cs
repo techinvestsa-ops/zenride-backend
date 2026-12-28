@@ -230,9 +230,10 @@ public static class ServiceExtensions
         {
             var cfg = sp.GetRequiredService<IConfiguration>();
             var provider = cfg["Sms:Provider"]?.Trim() ?? "Termii";
-            return provider.Equals("ProSmsMtn", StringComparison.OrdinalIgnoreCase)
+            ISmsService sms = provider.Equals("ProSmsMtn", StringComparison.OrdinalIgnoreCase)
                 ? ActivatorUtilities.CreateInstance<ProSmsMtnSmsService>(sp)
                 : ActivatorUtilities.CreateInstance<TermiiSmsService>(sp);
+            return ActivatorUtilities.CreateInstance<CountedSmsService>(sp, sms);
         });
         services.AddScoped<IJobDispatcher, HangfireJobDispatcher>();
         // Hangfire job processors — must be registered so DI can inject their dependencies

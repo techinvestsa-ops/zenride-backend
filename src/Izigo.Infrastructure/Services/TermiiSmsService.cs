@@ -14,6 +14,8 @@ public class TermiiSmsService(
     private static readonly JsonSerializerOptions JsonOpts =
         new(JsonSerializerDefaults.Web);
 
+    public string Provider => "Termii";
+
     public bool NotSetUp => string.IsNullOrWhiteSpace(config["Sms:ApiKey"]);
 
     public async Task SendAsync(string to, string message, CancellationToken ct = default)

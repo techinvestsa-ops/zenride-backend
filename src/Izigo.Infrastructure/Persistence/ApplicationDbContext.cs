@@ -29,6 +29,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<CoRideBooking> CoRideBookings => Set<CoRideBooking>();
     public DbSet<Package> Packages => Set<Package>();
     public DbSet<TripShare> TripShares => Set<TripShare>();
+    public DbSet<TextMessage> TextMessages => Set<TextMessage>();
     public DbSet<TripSafetyCheck> TripSafetyChecks => Set<TripSafetyCheck>();
     public DbSet<Wallet> Wallets => Set<Wallet>();
     public DbSet<WalletTransaction> WalletTransactions => Set<WalletTransaction>();

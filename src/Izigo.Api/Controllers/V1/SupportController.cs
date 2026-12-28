@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Application.Features.Support.Commands;
 using Izigo.Application.Features.Support.Dtos;
@@ -13,7 +14,7 @@ namespace Izigo.Api.Controllers.V1;
 /// </summary>
 [Route("api/v1/support")]
 [Authorize(Policy = "AppPolicy")]
-public class SupportController : BaseController
+public class SupportController(ICurrentUserService currentUser) : BaseController
 {
     private string UserRole =>
         HttpContext.Request.Headers["X-App"].FirstOrDefault() ?? "rider";
@@ -26,7 +27,7 @@ public class SupportController : BaseController
     /// <summary>Returns available support contact channels (chat, phone, email).</summary>
     [HttpGet("channels")]
     public async Task<IActionResult> GetChannels()
-        => Ok(await Mediator.Send(new GetChannelsQuery()));
+        => Ok(await Mediator.Send(new GetChannelsQuery(currentUser.Market ?? "ci")));
 
     /// <summary>Returns the available support ticket categories.</summary>
     [HttpGet("categories")]

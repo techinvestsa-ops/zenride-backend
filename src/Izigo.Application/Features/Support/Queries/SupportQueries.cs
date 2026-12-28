@@ -1,5 +1,6 @@
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Settings;
+using Izigo.Application.Features.Safety.Commands;
 using Izigo.Application.Features.Support.Dtos;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -47,21 +48,24 @@ public class GetFaqsHandler : IRequestHandler<GetFaqsQuery, List<FaqDto>>
 // ── GET /support/channels ─────────────────────────────────────────────────────
 // spec: flat object with call_number, whatsapp, email, sos_number, hours, live_chat_enabled
 
-public record GetChannelsQuery : IRequest<SupportChannelsDto>;
+public record GetChannelsQuery(string Market = "ci") : IRequest<SupportChannelsDto>;
 
-public class GetChannelsHandler(IOptions<AppSettings> appOptions)
+public class GetChannelsHandler(IApplicationDbContext db, IOptions<AppSettings> appOptions)
     : IRequestHandler<GetChannelsQuery, SupportChannelsDto>
 {
-    public Task<SupportChannelsDto> Handle(GetChannelsQuery req, CancellationToken ct)
+    public async Task<SupportChannelsDto> Handle(GetChannelsQuery req, CancellationToken ct)
     {
         var cfg = appOptions.Value;
-        return Task.FromResult(new SupportChannelsDto(
-            CallNumber:      cfg.SupportPhone,
+        // The dashboard's number wins; the server's settings file is only the start value.
+        var support = await db.PlatformConfigs.Where(c => c.Market == req.Market)
+            .Select(c => c.SupportPhone).FirstOrDefaultAsync(ct);
+        return new SupportChannelsDto(
+            CallNumber:      string.IsNullOrWhiteSpace(support) ? cfg.SupportPhone : support,
             Whatsapp:        cfg.SupportWhatsapp,
             Email:           cfg.SupportEmail,
-            SosNumber:       cfg.SosNumber,
+            SosNumber:       await SosNumber.ForAsync(db, req.Market, ct),
             Hours:           cfg.SupportHours,
-            LiveChatEnabled: cfg.LiveChatEnabled));
+            LiveChatEnabled: cfg.LiveChatEnabled);
     }
 }
 

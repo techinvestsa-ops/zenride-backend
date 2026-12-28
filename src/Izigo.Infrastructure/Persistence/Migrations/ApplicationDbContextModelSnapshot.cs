@@ -2118,6 +2118,24 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("DriverAndroidStoreUrl")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("DriverIosStoreUrl")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("DriverLatestAppVersionAndroid")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("DriverLatestAppVersionIos")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("DriverMinAppVersionAndroid")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("DriverMinAppVersionIos")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("FeatureFlagsJson")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -2175,6 +2193,9 @@ namespace Izigo.Infrastructure.Persistence.Migrations
 
                     b.Property<bool>("ReferralEnabled")
                         .HasColumnType("bit");
+
+                    b.Property<string>("SafetyRulesJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("SearchRadiusM")
                         .HasColumnType("int");
@@ -2843,6 +2864,28 @@ namespace Izigo.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("SurgeZones");
+                });
+
+            modelBuilder.Entity("Izigo.Domain.Entities.TextMessage", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("Sent")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("TextMessages");
                 });
 
             modelBuilder.Entity("Izigo.Domain.Entities.Trip", b =>

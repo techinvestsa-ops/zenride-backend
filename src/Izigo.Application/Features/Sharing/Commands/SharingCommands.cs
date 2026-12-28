@@ -26,7 +26,8 @@ public class CreateSharesHandler(IApplicationDbContext db, ISmsService sms, IGeo
     public async Task<List<TripShareDto>> Handle(CreateSharesCommand cmd, CancellationToken ct)
     {
         var subject = await ShareSubject.OwnedAsync(db, cmd.OwnerId, cmd.SubjectId, ct);
-        if (subject.EndedAt != null || !subject.IsOpen(DateTime.UtcNow, safety.Value.ShareClosesAfterMinutes))
+        var rules = await SafetyRules.ForAsync(db, safety.Value, subject.Market, ct);
+        if (subject.EndedAt != null || !subject.IsOpen(DateTime.UtcNow, rules.ShareClosesAfterMinutes))
             throw new InvalidOperationException("CONFLICT: This trip has ended, so there is nothing to follow.");
 
         var ids = (cmd.ContactIds ?? []).Distinct().ToArray();
@@ -134,7 +135,7 @@ public class ReplyToShareHandler(IApplicationDbContext db, IRealtimeService real
         // Fixed messages only: a public page must not become a way to write anything to a rider.
         if (!Replies.TryGetValue(cmd.Kind ?? "", out var text))
             throw new ArgumentException("VALIDATION_ERROR: Unknown reply.");
-        var (share, subject, _) = await OpenShare.RequireAsync(db, cmd.Token, safety.Value, ct);
+        var (share, subject, _, _) = await OpenShare.RequireAsync(db, cmd.Token, safety.Value, ct);
         var now = DateTime.UtcNow;
         if (share.LastReplyAt > now.AddSeconds(-20))
             throw new InvalidOperationException("CONFLICT: Your message was just sent. Wait a moment before the next one.");
@@ -168,7 +169,7 @@ internal static class ShareNotice
 
 public record UpdateSafetySettingsCommand(string UserId, UpdateSafetySettingsRequest Request) : IRequest<SafetySettingsDto>;
 
-public class UpdateSafetySettingsHandler(IApplicationDbContext db, ISmsService sms)
+public class UpdateSafetySettingsHandler(IApplicationDbContext db, ISmsService sms, IOptions<SafetySettings> safety)
     : IRequestHandler<UpdateSafetySettingsCommand, SafetySettingsDto>
 {
     public async Task<SafetySettingsDto> Handle(UpdateSafetySettingsCommand cmd, CancellationToken ct)
@@ -180,7 +181,7 @@ public class UpdateSafetySettingsHandler(IApplicationDbContext db, ISmsService s
         if (arrived is { } a) await SafetyPrefs.SetAsync(db, cmd.UserId, SafetyPrefs.ArrivedKey, a ? "true" : "false", ct);
         if (check is { } c) await SafetyPrefs.SetAsync(db, cmd.UserId, SafetyPrefs.CheckKey, c ? "true" : "false", ct);
         await db.SaveChangesAsync(ct);
-        return await new GetSafetySettingsHandler(db, sms).Handle(new GetSafetySettingsQuery(cmd.UserId), ct);
+        return await new GetSafetySettingsHandler(db, sms, safety).Handle(new GetSafetySettingsQuery(cmd.UserId), ct);
     }
 }
 

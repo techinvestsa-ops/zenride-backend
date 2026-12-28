@@ -23,6 +23,8 @@ public interface ISmsService
     Task SendAsync(string to, string message, CancellationToken ct = default);
     /// <summary>True while no SMS account is set up: messages are dropped, so nothing may be shown as sent.</summary>
     bool NotSetUp => false;
+    /// <summary>The company that delivers the messages, for staff.</summary>
+    string Provider => "";
 }
 
 public interface IPushService

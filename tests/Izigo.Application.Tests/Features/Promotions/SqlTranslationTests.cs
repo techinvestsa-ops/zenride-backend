@@ -57,6 +57,9 @@ public class SqlTranslationTests
             .Handle(new("usr"), default);
         await new Izigo.Application.Features.Sharing.Queries.GetOpenTripCheckHandler(db).Handle(new("usr"), default);
         await new Izigo.Application.Features.Admin.Safety.Queries.GetSharingNumbersHandler(db).Handle(new("ci", 7), default);
+        await SafetyRules.ForAsync(db, new(), "ci", default);
+        await new Izigo.Application.Features.Admin.Config.Queries.GetTextingHandler(db, sms).Handle(new(), default);
+        await new Izigo.Application.Features.Support.Queries.GetChannelsHandler(db, Helpers.FakeServices.AppSettings()).Handle(new("ci"), default);
         await Izigo.Application.Features.Admin.Safety.Queries.TripCheckNumbers.ForDriverAsync(db, ["a", "b"], default);
 
         sql.Seen.Should().HaveCountGreaterThan(9);

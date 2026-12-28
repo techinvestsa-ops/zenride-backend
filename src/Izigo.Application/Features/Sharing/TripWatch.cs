@@ -26,10 +26,14 @@ public class TripWatch(
     /// <summary>SosIncident.Source for a check nobody answered.</summary>
     public const string CheckSource = "trip_check";
     private const int MaxTextAttempts = 3;
-    private readonly SafetySettings _s = options.Value;
+    private Dictionary<string, SafetySettings> _rules = [];
+    private SafetySettings Rules(string market) => _rules.GetValueOrDefault(market, options.Value);
+    private int Longest(Func<SafetySettings, int> of) => _rules.Values.Append(options.Value).Max(of);
 
     public async Task RunAsync(DateTime now, CancellationToken ct)
     {
+        // Without the saved limits, the server's own still protect people.
+        await StepAsync("limits", async () => _rules = await SafetyRules.AllAsync(db, options.Value, ct));
         var riding = await RidingAsync(ct);
         await StepAsync("automatic links", () => ShareAsync(riding, now, ct));
         await StepAsync("arrival messages", () => ArrivalsAsync(now, ct));
@@ -79,7 +83,7 @@ public class TripWatch(
             var mine = shares.Where(s => s.SubjectId == ride.Id).ToList();
             // Booked for someone else: the rider's own family has nothing to follow.
             // IsAutomatic rows stay after "stop sharing", so a stopped link is not made again.
-            if (ride.PassengerName is null && prefs[ride.OwnerId].SharesAt(now, _s) && !mine.Any(s => s.IsAutomatic))
+            if (ride.PassengerName is null && prefs[ride.OwnerId].SharesAt(now, Rules(ride.Market)) && !mine.Any(s => s.IsAutomatic))
                 foreach (var contact in contacts.Where(c => c.UserId == ride.OwnerId &&
                              mine.All(s => s.ContactId != c.Id)))
                 {
@@ -120,7 +124,7 @@ public class TripWatch(
     private async Task ArrivalsAsync(DateTime now, CancellationToken ct)
     {
         if (sms.NotSetUp) return;
-        var since = now.AddMinutes(-_s.ShareClosesAfterMinutes);
+        var since = now.AddMinutes(-Longest(r => r.ShareClosesAfterMinutes));
         var trips = await db.Trips.AsNoTracking()
             .Where(t => t.JobState == JobState.Completed && t.CompletedAt > since && t.Vertical == Vertical.Ride).ToListAsync(ct);
         var seats = await db.CoRideBookings.AsNoTracking().Include(b => b.Listing)
@@ -163,17 +167,17 @@ public class TripWatch(
 
     private async Task CheckAsync(List<ShareSubject> riding, DateTime now, CancellationToken ct)
     {
-        var aboard = riding.Where(r => r.Phase == "on_board").ToList();
+        var aboard = riding.Where(r => r.Phase == "on_board" && Rules(r.Market).TripChecksOn).ToList();
         if (aboard.Count == 0) return;
 
         var prefs = await SafetyPrefs.ForAsync(db, aboard.Select(r => r.OwnerId).Distinct().ToArray(), ct);
         var ids = aboard.Select(r => r.Id).ToArray();
-        var quietSince = now.AddMinutes(-_s.AskAgainAfterMinutes);
-        var recentlyAsked = await db.TripSafetyChecks.AsNoTracking()
-            .Where(c => ids.Contains(c.SubjectId) && (c.Answer == null || c.AnsweredAt > quietSince))
-            .Select(c => c.SubjectId).ToListAsync(ct);
+        var longestQuiet = now.AddMinutes(-Longest(r => r.AskAgainAfterMinutes));
+        var asked = await db.TripSafetyChecks.AsNoTracking()
+            .Where(c => ids.Contains(c.SubjectId) && (c.Answer == null || c.AnsweredAt > longestQuiet))
+            .Select(c => new { c.SubjectId, c.AnsweredAt }).ToListAsync(ct);
 
-        var from = now.AddMinutes(-Math.Max(_s.StoppedMinutes, _s.OffRouteMinutes) - 2);
+        var from = now.AddMinutes(-Longest(r => Math.Max(r.StoppedMinutes, r.OffRouteMinutes)) - 2);
         var jobs = aboard.Select(r => r.JobId).Distinct().ToArray();
         var trail = await db.DriverLocationPoints.AsNoTracking()
             .Where(p => p.JobId != null && jobs.Contains(p.JobId) && p.RecordedAt >= from)
@@ -182,15 +186,18 @@ public class TripWatch(
 
         foreach (var ride in aboard)
         {
-            if (!prefs[ride.OwnerId].TripCheck || recentlyAsked.Contains(ride.Id)) continue;
+            var rules = Rules(ride.Market);
+            var quietSince = now.AddMinutes(-rules.AskAgainAfterMinutes);
+            if (!prefs[ride.OwnerId].TripCheck ||
+                asked.Any(c => c.SubjectId == ride.Id && (c.AnsweredAt is null || c.AnsweredAt > quietSince))) continue;
             var points = trail.Where(p => p.JobId == ride.JobId && p.At >= ride.StartedAt).ToList();
-            if (UnusualReason(ride, points, now, _s) is not { } reason) continue;
+            if (UnusualReason(ride, points, now, rules) is not { } reason) continue;
 
             var check = new TripSafetyCheck
             {
                 OwnerId = ride.OwnerId, SubjectType = ride.Type, SubjectId = ride.Id, Reason = reason,
                 Lat = (decimal)points[^1].Lat, Lng = (decimal)points[^1].Lng,
-                AnswerBy = now.AddMinutes(_s.AnswerWithinMinutes),
+                AnswerBy = now.AddMinutes(rules.AnswerWithinMinutes),
             };
             db.TripSafetyChecks.Add(check);
             await db.SaveChangesAsync(ct);
