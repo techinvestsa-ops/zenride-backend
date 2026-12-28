@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Safety.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Settings;
 using Izigo.Application.Common.Helpers;
@@ -187,7 +188,7 @@ public class UpdateSafetySettingsHandler(IApplicationDbContext db, ISmsService s
 
 public record AnswerTripCheckCommand(string UserId, string CheckId, string Answer) : IRequest<AnswerTripCheckDto>;
 
-public class AnswerTripCheckHandler(IApplicationDbContext db, ISender mediator)
+public class AnswerTripCheckHandler(IApplicationDbContext db, ISender mediator, IRealtimeService? realtime = null)
     : IRequestHandler<AnswerTripCheckCommand, AnswerTripCheckDto>
 {
     public async Task<AnswerTripCheckDto> Handle(AnswerTripCheckCommand cmd, CancellationToken ct)
@@ -220,6 +221,8 @@ public class AnswerTripCheckHandler(IApplicationDbContext db, ISender mediator)
         check.AnsweredAt = DateTime.UtcNow;
         check.SosIncidentId = sosId;
         await db.SaveChangesAsync(ct);
+        if (alert is not null && cmd.Answer == "ok")
+            await SosFeed.ChangedAsync(realtime, alert, "The rider answered: I am OK", ct);
         return new AnswerTripCheckDto(check.Answer, sosId, number);
     }
 }

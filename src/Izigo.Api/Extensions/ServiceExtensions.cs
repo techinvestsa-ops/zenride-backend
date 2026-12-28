@@ -145,6 +145,12 @@ public static class ServiceExtensions
 
             opts.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
             {
+                // Every colleague's request comes from the dashboard's own server, so they share
+                // one address. With the public limit a few busy screens would lock out the whole team.
+                if (ctx.Request.Path.StartsWithSegments("/api/v1/admin") &&
+                    !ctx.Request.Path.StartsWithSegments("/api/v1/admin/auth"))   // guessing passwords stays slow
+                    return Window($"admin-ip:{ctx.Connection.RemoteIpAddress}", 3000, TimeSpan.FromMinutes(1));
+
                 var user = ctx.User.Identity?.IsAuthenticated == true ? ctx.User.FindFirst("sub")?.Value : null;
                 return user is null ? PerIp(ctx, 300, TimeSpan.FromMinutes(1)) : Window($"user:{user}", 300, TimeSpan.FromMinutes(1));
             });

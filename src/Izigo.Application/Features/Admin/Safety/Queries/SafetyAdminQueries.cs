@@ -1,3 +1,6 @@
+using Izigo.Application.Common.Helpers;
+using System.Text.RegularExpressions;
+using Izigo.Application.Features.Admin.Zones;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Application.Common.Settings;
@@ -15,7 +18,13 @@ public record SosIncidentRowDto(
     string? TripId, string UserId, string UserName,
     decimal Lat, decimal Lng, string Market, DateTime RaisedAt,
     string? AcknowledgedByStaffId, DateTime? AcknowledgedAt,
-    double? ResponseSeconds, string? Outcome, string? AuthorityName);
+    double? ResponseSeconds, string? Outcome, string? AuthorityName,
+    string? AuthorityReference = null, string? AcknowledgedByName = null,
+    string? Note = null, string? TripCode = null, string? Zone = null);
+
+public record SosPersonDto(string Name, string? Phone, string? Vehicle = null, string? Plate = null);
+
+public record SosStaffNoteDto(string By, DateTime At, string Text);
 
 public record LocationPointDto(decimal Lat, decimal Lng, DateTime RecordedAt);
 
@@ -24,7 +33,24 @@ public record EmergencyContactDto(string Name, string Phone, string? Relationshi
 public record SosIncidentDetailDto(
     SosIncidentRowDto Incident,
     IEnumerable<LocationPointDto> LocationTrail,
-    IEnumerable<EmergencyContactDto> EmergencyContacts);
+    IEnumerable<EmergencyContactDto> EmergencyContacts,
+    string? PersonPhone, SosPersonDto? Rider, SosPersonDto? Driver,
+    IEnumerable<SosStaffNoteDto> StaffNotes);
+
+internal static class SosText
+{
+    /// <summary>Alerts on a shared ride have no trip of their own; the check writes the code in its note.</summary>
+    public static string? CodeIn(string? note) =>
+        note is null ? null : Regex.Match(note, @"Trip (Z[A-Z]-[A-Z0-9]+)") is { Success: true } m ? m.Groups[1].Value : null;
+
+    public static async Task<Dictionary<string, string>> StaffNamesAsync(
+        IApplicationDbContext db, IEnumerable<string?> ids, CancellationToken ct)
+    {
+        var wanted = ids.Where(i => i != null).Select(i => i!).Distinct().ToList();
+        return wanted.Count == 0 ? [] : await db.Staff.Where(x => wanted.Contains(x.Id))
+            .ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+    }
+}
 
 // ── GET /admin/safety/incidents ───────────────────────────────────────────────
 
@@ -64,7 +90,7 @@ public class GetSosIncidentsHandler(IApplicationDbContext db)
                 s.Id, s.Type, s.Source, s.Status, s.TripId, s.UserId,
                 s.Lat, s.Lng, s.Market, s.CreatedAt,
                 s.AcknowledgedByStaffId, s.AcknowledgedAt,
-                s.Outcome, s.AuthorityName
+                s.Outcome, s.AuthorityName, s.AuthorityReference, s.Notes
             })
             .ToListAsync(ct);
 
@@ -73,6 +99,12 @@ public class GetSosIncidentsHandler(IApplicationDbContext db)
             .Where(u => userIds.Contains(u.Id))
             .Select(u => new { u.Id, u.FirstName, u.LastName })
             .ToDictionaryAsync(u => u.Id, ct);
+
+        var staff   = await SosText.StaffNamesAsync(db, incidents.Select(s => s.AcknowledgedByStaffId), ct);
+        var tripIds = incidents.Where(s => s.TripId != null).Select(s => s.TripId!).Distinct().ToList();
+        var codes   = await db.Trips.Where(t => tripIds.Contains(t.Id))
+            .Select(t => new { t.Id, t.Code }).ToDictionaryAsync(t => t.Id, t => t.Code, ct);
+        var zones   = await NearestZone.LoadAsync(db, req.Market, ct);
 
         var rows = incidents.Select(s =>
         {
@@ -86,7 +118,10 @@ public class GetSosIncidentsHandler(IApplicationDbContext db)
                 user is not null ? $"{user.FirstName} {user.LastName}".Trim() : "—",
                 s.Lat, s.Lng, s.Market, s.CreatedAt,
                 s.AcknowledgedByStaffId, s.AcknowledgedAt,
-                responseSeconds, s.Outcome, s.AuthorityName);
+                responseSeconds, s.Outcome, s.AuthorityName, s.AuthorityReference,
+                staff.GetValueOrDefault(s.AcknowledgedByStaffId ?? ""), s.Notes,
+                codes.GetValueOrDefault(s.TripId ?? "") ?? SosText.CodeIn(s.Notes),
+                zones.Of(s.Lat, s.Lng)?.Name);
         }).ToArray();
 
         var facets = new Dictionary<string, Dictionary<string, int>>
@@ -127,12 +162,46 @@ public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsS
 
         var user = await db.Users
             .Where(u => u.Id == incident.UserId)
-            .Select(u => new { u.FirstName, u.LastName })
+            .Select(u => new { u.FirstName, u.LastName, u.Phone })
             .FirstOrDefaultAsync(ct);
 
         var responseSeconds = incident.AcknowledgedAt.HasValue
             ? (double?)(incident.AcknowledgedAt.Value - incident.CreatedAt).TotalSeconds
             : null;
+
+        var notes = await db.SosNotes.Where(n => n.IncidentId == incident.Id)
+            .OrderBy(n => n.CreatedAt).ToListAsync(ct);
+        var staff = await SosText.StaffNamesAsync(db,
+            notes.Select(n => (string?)n.StaffId).Append(incident.AcknowledgedByStaffId), ct);
+
+        var trip = incident.TripId is null ? null : await db.Trips
+            .Where(t => t.Id == incident.TripId)
+            .Select(t => new { t.Code, t.RiderId, t.DriverId, t.ForSomeoneElseName, t.ForSomeoneElsePhone })
+            .FirstOrDefaultAsync(ct);
+
+        // Who to call. The passenger comes first when the ride was booked for someone else.
+        SosPersonDto? rider = null, driver = null;
+        if (trip is not null)
+        {
+            rider = !string.IsNullOrWhiteSpace(trip.ForSomeoneElseName)
+                ? new SosPersonDto(trip.ForSomeoneElseName, trip.ForSomeoneElsePhone)
+                : await db.Users.Where(u => u.Id == trip.RiderId)
+                    .Select(u => new SosPersonDto((u.FirstName + " " + u.LastName).Trim(), u.Phone, null, null))
+                    .FirstOrDefaultAsync(ct);
+
+            // A trip can hold the driver's profile id or their user id.
+            var profile = trip.DriverId is null ? null : await db.DriverProfiles
+                .Where(d => d.Id == trip.DriverId || d.UserId == trip.DriverId)
+                .Select(d => new { d.Id, d.UserId, d.User.FirstName, d.User.LastName, d.User.Phone })
+                .FirstOrDefaultAsync(ct);
+            if (profile is not null)
+            {
+                var car = await db.Vehicles.Where(v => (v.DriverId == profile.Id || v.DriverId == profile.UserId) && v.IsActive)
+                    .Select(v => new { v.Make, v.Model, v.Plate }).FirstOrDefaultAsync(ct);
+                driver = new SosPersonDto($"{profile.FirstName} {profile.LastName}".Trim(), profile.Phone,
+                    car is null ? null : $"{car.Make} {car.Model}".Trim(), car?.Plate);
+            }
+        }
 
         var row = new SosIncidentRowDto(
             incident.Id, incident.Type.ToString().ToLower(), incident.Source,
@@ -140,7 +209,10 @@ public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsS
             user is not null ? $"{user.FirstName} {user.LastName}".Trim() : "—",
             incident.Lat, incident.Lng, incident.Market, incident.CreatedAt,
             incident.AcknowledgedByStaffId, incident.AcknowledgedAt,
-            responseSeconds, incident.Outcome, incident.AuthorityName);
+            responseSeconds, incident.Outcome, incident.AuthorityName, incident.AuthorityReference,
+            staff.GetValueOrDefault(incident.AcknowledgedByStaffId ?? ""), incident.Notes,
+            trip?.Code ?? SosText.CodeIn(incident.Notes),
+            (await NearestZone.LoadAsync(db, incident.Market, ct)).Of(incident.Lat, incident.Lng)?.Name);
 
         // Driver GPS trail around the SOS — 5 min before to 30 min after
         IEnumerable<LocationPointDto> trail = [];
@@ -151,9 +223,10 @@ public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsS
                 .Select(t => t.DriverId)
                 .FirstOrDefaultAsync(ct);
 
+            var ids = driverId is null ? [] : await DriverKeys.BothAsync(db, driverId, ct);
             if (driverId is not null)
                 trail = await db.DriverLocationPoints
-                    .Where(p => p.DriverId == driverId &&
+                    .Where(p => ids.Contains(p.DriverId) &&
                                 p.RecordedAt >= incident.CreatedAt.AddMinutes(-opsOptions.Value.SosTrailBeforeMinutes) &&
                                 p.RecordedAt <= incident.CreatedAt.AddMinutes(opsOptions.Value.SosTrailAfterMinutes))
                     .OrderBy(p => p.RecordedAt)
@@ -166,7 +239,8 @@ public class GetSosIncidentDetailHandler(IApplicationDbContext db, IOptions<OpsS
             .Select(c => new EmergencyContactDto(c.Name, c.Phone, c.Relationship))
             .ToListAsync(ct);
 
-        return new SosIncidentDetailDto(row, trail, contacts);
+        return new SosIncidentDetailDto(row, trail, contacts, user?.Phone, rider, driver,
+            notes.Select(n => new SosStaffNoteDto(staff.GetValueOrDefault(n.StaffId, "Staff"), n.CreatedAt, n.Text)).ToList());
     }
 }
 
@@ -180,7 +254,7 @@ public class GetSafetyMetricsHandler(IApplicationDbContext db)
     public async Task<object> Handle(GetSafetyMetricsQuery req, CancellationToken ct)
     {
         var incidents = await db.SosIncidents
-            .Where(s => s.Market == req.Market)
+            .Where(s => s.Market == req.Market && s.Outcome != "false_alarm")
             .Select(s => new { s.CreatedAt, s.AcknowledgedAt, s.Type })
             .ToListAsync(ct);
 

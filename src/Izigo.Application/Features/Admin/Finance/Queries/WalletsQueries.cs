@@ -10,7 +10,8 @@ namespace Izigo.Application.Features.Admin.Finance.Queries;
 // ── DTOs ─────────────────────────────────────────────────────────────────────
 
 public record WalletRowDto(string Id, string AccountName, string Kind,
-    long Balance, long CashOwed, long NetPosition, string Currency, bool IsLocked);
+    long Balance, long CashOwed, long NetPosition, string Currency, bool IsLocked,
+    string? OwnerId = null);
 
 public record WalletTotalsDto(long RiderFloat, long DriverFloat,
     long CashHeldByDrivers, long NetPlatformPosition, string Currency);
@@ -62,7 +63,7 @@ public class GetAdminWalletsHandler(IApplicationDbContext db)
             {
                 users.TryGetValue(w.UserId, out var u);
                 return new WalletRowDto(w.Id, u is not null ? $"{u.FirstName} {u.LastName}".Trim() : "—",
-                    "rider", w.Balance, 0, w.Balance, w.Currency, w.IsLocked);
+                    "rider", w.Balance, 0, w.Balance, w.Currency, w.IsLocked, w.UserId);
             }));
         }
 
@@ -73,10 +74,10 @@ public class GetAdminWalletsHandler(IApplicationDbContext db)
             if (req.Frozen == true)      driverQuery = driverQuery.Where(w => w.IsLocked);
 
             var driverIds = driverQuery.Select(w => w.DriverId).ToList();
-            var drivers   = await db.DriverProfiles
-                .Where(d => driverIds.Contains(d.Id))
-                .Select(d => new { d.Id, d.User.FirstName, d.User.LastName })
-                .ToDictionaryAsync(d => d.Id, ct);
+            var drivers   = (await db.DriverProfiles
+                .Where(d => driverIds.Contains(d.Id) || driverIds.Contains(d.UserId))
+                .Select(d => new { d.Id, d.UserId, d.User.FirstName, d.User.LastName })
+                .ToListAsync(ct)).ByEitherId(d => d.Id, d => d.UserId);
 
             var dwals = await driverQuery
                 .Select(w => new { w.Id, w.DriverId, w.AvailableBalance, w.PendingCashSettlement, w.Currency, w.IsLocked })
@@ -91,7 +92,7 @@ public class GetAdminWalletsHandler(IApplicationDbContext db)
                 drivers.TryGetValue(w.DriverId, out var d);
                 var net = w.AvailableBalance - w.PendingCashSettlement;
                 return new WalletRowDto(w.Id, d is not null ? $"{d.FirstName} {d.LastName}".Trim() : "—",
-                    "driver", w.AvailableBalance, w.PendingCashSettlement, net, w.Currency, w.IsLocked);
+                    "driver", w.AvailableBalance, w.PendingCashSettlement, net, w.Currency, w.IsLocked, d?.Id ?? w.DriverId);
             }));
         }
 
@@ -227,7 +228,7 @@ public class GetWalletAdjustmentsHandler(IApplicationDbContext db)
         var driverAdj = await driverQuery
             .Join(db.DriverWallets, t => t.DriverWalletId, w => w.Id, (t, w) =>
                 new { t, w.DriverId })
-            .Join(db.DriverProfiles, x => x.DriverId, d => d.Id, (x, d) =>
+            .Join(db.DriverProfiles, x => x.DriverId, d => d.UserId, (x, d) =>
                 new WalletAdjustmentDto(x.t.DriverWalletId,
                     $"{d.User.FirstName} {d.User.LastName}", "driver",
                     x.t.Amount,

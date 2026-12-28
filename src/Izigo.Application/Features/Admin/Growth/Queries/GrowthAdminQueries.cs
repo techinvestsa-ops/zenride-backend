@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
@@ -15,7 +16,7 @@ namespace Izigo.Application.Features.Admin.Growth.Queries;
 public record CouponRowDto(string Id, string Code, string Title, string DiscountType,
     long Value, long MaxDiscount, long MinOrder, int TotalCap, int RedemptionCount,
     long CostToDate, DateTime? StartsAt, DateTime? ExpiresAt, bool IsActive, string Market,
-    int PerUserLimit = 0);
+    int PerUserLimit = 0, IReadOnlyList<string>? Verticals = null);
 
 public record GetAdminCouponsQuery(string Market, string? Status, int Page, int PerPage)
     : IRequest<object>;
@@ -23,6 +24,13 @@ public record GetAdminCouponsQuery(string Market, string? Status, int Page, int 
 public class GetAdminCouponsHandler(IApplicationDbContext db)
     : IRequestHandler<GetAdminCouponsQuery, object>
 {
+    /// <summary>Empty means every service.</summary>
+    private static string[] VerticalsOf(string json)
+    {
+        try { return JsonSerializer.Deserialize<string[]>(json) ?? []; }
+        catch (JsonException) { return []; }
+    }
+
     public async Task<object> Handle(GetAdminCouponsQuery req, CancellationToken ct)
     {
         var query = db.Coupons.Where(c => c.Market == req.Market).AsQueryable();
@@ -69,7 +77,8 @@ public class GetAdminCouponsHandler(IApplicationDbContext db)
             c.Id, c.Code, c.Title, c.DiscountType, c.Value, c.MaxDiscount, c.MinOrder,
             c.TotalCap, uses.GetValueOrDefault(c.Code),
             costByCode.TryGetValue(c.Code, out var cost) ? cost : 0L,
-            c.StartsAt, c.ExpiresAt, c.IsActive, c.Market, c.PerUserLimit)).ToArray();
+            c.StartsAt, c.ExpiresAt, c.IsActive, c.Market, c.PerUserLimit,
+            VerticalsOf(c.VerticalsJson))).ToArray();
 
         var facets = new Dictionary<string, Dictionary<string, int>>
         {

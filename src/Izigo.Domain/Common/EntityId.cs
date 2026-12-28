@@ -23,6 +23,7 @@ public static class EntityId
     public static string ForPayment()           => $"pay_{Base()}";
     public static string ForPayout()            => $"pyo_{Base()}";
     public static string ForSosIncident()       => $"sos_{Base()}";
+    public static string ForSosNote()           => $"sno_{Base()}";
     public static string ForTicket()            => $"tkt_{Base()}";
     public static string ForAccountReport()     => $"rpt_{Base()}";
     public static string ForConversation()      => $"cnv_{Base()}";

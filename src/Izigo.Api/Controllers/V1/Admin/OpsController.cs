@@ -66,6 +66,25 @@ public class OpsController : AdminBaseController
         return Ok(new { success = true });
     }
 
+    /// <summary>Sends a short message to the driver on a live job.</summary>
+    [HttpPost("jobs/{id}/message")]
+    public async Task<IActionResult> MessageDriver(string id,
+        [FromBody] MessageDriverRequest req, CancellationToken ct = default)
+    {
+        var check = CheckPermission("ops.write");
+        if (check is not null) return check;
+
+        var message = req.Message?.Trim() ?? "";
+        if (message.Length is 0 or > 300)
+            return BadRequest(new { success = false, error = new { code = "MESSAGE_REQUIRED", message = "Write a message of up to 300 letters." } });
+
+        var result = await Mediator.Send(new MessageDriverCommand(
+            id, message, StaffId, CurrentStaff.Email ?? StaffId, Market), ct);
+        return result.Success
+            ? Ok(new { success = true })
+            : UnprocessableEntity(new { success = false, error = new { code = result.ErrorCode, message = "There is no driver on this trip to message." } });
+    }
+
     /// <summary>Manually cancels an active job from the operations dashboard, setting cancelled_by_admin.</summary>
     [HttpPost("jobs/{id}/cancel")]
     public async Task<IActionResult> CancelJob(string id,
@@ -160,6 +179,7 @@ public class OpsController : AdminBaseController
 // ── Request shapes ────────────────────────────────────────────────────────────
 
 public record ReassignJobRequest(string? DriverId, string Reason);
+public record MessageDriverRequest(string? Message);
 public record CancelJobRequest(string Reason, bool WaiveFee = false, bool CompensateDriver = false);
 public record ForceOfflineRequest(string Reason);
 public record BroadcastZoneRequest(string ZoneId, string Message, string? Incentive);

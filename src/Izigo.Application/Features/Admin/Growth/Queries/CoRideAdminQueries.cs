@@ -1,3 +1,5 @@
+using Izigo.Application.Common.Helpers;
+using System.Text.Json;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Domain.Enums;
@@ -12,7 +14,8 @@ public record CoRideListingRowDto(
     string Id, string DriverName, string DriverId,
     string Route, DateTime DepartureAt,
     int SeatsTaken, int SeatsTotal, long PricePerSeat,
-    bool IsEco, string Status, string Currency, long Gross);
+    bool IsEco, string Status, string Currency, long Gross,
+    string? Vehicle = null);
 
 public record CoRidePassengerDto(string BookingId, string RiderId, string RiderName,
     string SeatLabels, string PaymentStatus, bool Boarded);
@@ -25,7 +28,8 @@ public record CoRideRequestRowDto(string Id, string RiderId, string RiderName,
 
 public record PackageRowDto(string Id, string TrackingId, string SenderId, string SenderName,
     string RecipientName, string? CourierId, string? CourierName,
-    string Size, bool IsFragile, bool HasProof, long FareTotal, string Currency, string Status);
+    string Size, bool IsFragile, bool HasProof, long FareTotal, string Currency, string Status,
+    DateTime? CreatedAt = null, bool IsExpress = false, bool HasCode = false);
 
 public record PackageDetailDto(string Id, string TrackingId, string SenderId, string SenderName,
     string RecipientName, string RecipientPhone, string? CourierId, string? CourierName,
@@ -64,10 +68,14 @@ public class GetCoRideListingsHandler(IApplicationDbContext db)
             .ToListAsync(ct);
 
         var driverIds = listings.Select(l => l.DriverId).Distinct().ToList();
-        var drivers   = await db.DriverProfiles
-            .Where(d => driverIds.Contains(d.Id))
-            .Select(d => new { d.Id, d.User.FirstName, d.User.LastName })
-            .ToDictionaryAsync(d => d.Id, ct);
+        var drivers   = (await db.DriverProfiles
+            .Where(d => driverIds.Contains(d.Id) || driverIds.Contains(d.UserId))
+            .Select(d => new { d.Id, d.UserId, d.User.FirstName, d.User.LastName })
+            .ToListAsync(ct)).ByEitherId(d => d.Id, d => d.UserId);
+
+        var cars = (await db.Vehicles.Where(v => driverIds.Contains(v.DriverId) && v.IsActive)
+                .Select(v => new { v.DriverId, v.Make, v.Model }).ToListAsync(ct))
+            .GroupBy(v => v.DriverId).ToDictionary(g => g.Key, g => $"{g.First().Make} {g.First().Model}".Trim());
 
         var rows = listings.Select(l =>
         {
@@ -79,7 +87,8 @@ public class GetCoRideListingsHandler(IApplicationDbContext db)
                 l.DriverId,
                 $"{l.FromLabel} → {l.ToLabel}",
                 l.DepartureAt, l.SeatsTaken, l.SeatsTotal,
-                l.PricePerSeat, l.IsEco, l.Status, l.Currency, gross);
+                l.PricePerSeat, l.IsEco, l.Status, l.Currency, gross,
+                cars.GetValueOrDefault(l.DriverId));
         }).ToArray();
 
         var facets = new Dictionary<string, Dictionary<string, int>>
@@ -110,7 +119,7 @@ public class GetCoRideListingDetailHandler(IApplicationDbContext db)
         if (listing is null) return null;
 
         var driver = await db.DriverProfiles
-            .Where(d => d.Id == listing.DriverId)
+            .Where(d => d.Id == listing.DriverId || d.UserId == listing.DriverId)
             .Select(d => new { d.User.FirstName, d.User.LastName })
             .FirstOrDefaultAsync(ct);
 
@@ -142,12 +151,20 @@ public class GetCoRideListingDetailHandler(IApplicationDbContext db)
                 b.Id,
                 b.RiderId,
                 rider is not null ? $"{rider.FirstName} {rider.LastName}".Trim() : "—",
-                b.SeatLabelsJson,
+                SeatText(b.SeatLabelsJson),
                 b.Status.ToString().ToLower(),
                 b.Status == CoRideBookingStatus.InRide || b.Status == CoRideBookingStatus.Completed);
         }).ToArray();
 
         return new CoRideListingDetailDto(listingRow, manifest);
+    }
+
+    /// <summary>["2","3"] is stored; staff read "2, 3".</summary>
+    private static string SeatText(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return "";
+        try { return string.Join(", ", JsonSerializer.Deserialize<string[]>(json) ?? []); }
+        catch (JsonException) { return json; }
     }
 }
 
@@ -223,7 +240,8 @@ public class GetAdminPackagesHandler(IApplicationDbContext db)
             .OrderByDescending(p => p.CreatedAt)
             .Skip((req.Page - 1) * perPage).Take(perPage)
             .Select(p => new { p.Id, p.TrackingId, p.SenderId, p.CourierId, p.RecipientName,
-                               p.Size, p.IsFragile, p.ProofPhotoUrl, p.FareTotal, p.Currency, p.Status })
+                               p.Size, p.IsFragile, p.ProofPhotoUrl, p.FareTotal, p.Currency, p.Status,
+                               p.CreatedAt, p.IsExpress, p.ProofCode })
             .ToListAsync(ct);
 
         var userIds   = packages.Select(p => p.SenderId).Distinct().ToList();
@@ -234,10 +252,10 @@ public class GetAdminPackagesHandler(IApplicationDbContext db)
             .Select(u => new { u.Id, u.FirstName, u.LastName })
             .ToDictionaryAsync(u => u.Id, ct);
 
-        var couriers = await db.DriverProfiles
-            .Where(d => courierIds.Contains(d.Id))
-            .Select(d => new { d.Id, d.User.FirstName, d.User.LastName })
-            .ToDictionaryAsync(d => d.Id, ct);
+        var couriers = (await db.DriverProfiles
+            .Where(d => courierIds.Contains(d.Id) || courierIds.Contains(d.UserId))
+            .Select(d => new { d.Id, d.UserId, d.User.FirstName, d.User.LastName })
+            .ToListAsync(ct)).ByEitherId(d => d.Id, d => d.UserId);
 
         var rows = packages.Select(p =>
         {
@@ -249,7 +267,8 @@ public class GetAdminPackagesHandler(IApplicationDbContext db)
                 p.RecipientName,
                 p.CourierId, courier is not null ? $"{courier.FirstName} {courier.LastName}".Trim() : null,
                 p.Size, p.IsFragile, p.ProofPhotoUrl != null,
-                p.FareTotal, p.Currency, p.Status.ToString().ToLower());
+                p.FareTotal, p.Currency, p.Status.ToString().ToLower(),
+                p.CreatedAt, p.IsExpress, !string.IsNullOrEmpty(p.ProofCode));
         }).ToArray();
 
         var facets = new Dictionary<string, Dictionary<string, int>>
@@ -283,7 +302,7 @@ public class GetAdminPackageDetailHandler(IApplicationDbContext db)
         if (pkg.CourierId is not null)
         {
             var courier = await db.DriverProfiles
-                .Where(d => d.Id == pkg.CourierId)
+                .Where(d => d.Id == pkg.CourierId || d.UserId == pkg.CourierId)
                 .Select(d => new { d.User.FirstName, d.User.LastName })
                 .FirstOrDefaultAsync(ct);
             courierName = courier is not null ? $"{courier.FirstName} {courier.LastName}".Trim() : null;

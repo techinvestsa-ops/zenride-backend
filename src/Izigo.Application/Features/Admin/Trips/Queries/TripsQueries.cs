@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Application.Features.Admin.Ops.Queries;
@@ -12,10 +13,11 @@ namespace Izigo.Application.Features.Admin.Trips.Queries;
 // ── DTOs ─────────────────────────────────────────────────────────────────────
 
 public record TripListRiderDto(string Id, string Name);
-public record TripListDriverDto(string Id, string Name);
+public record TripListDriverDto(string Id, string Name, string? Plate = null, string? DriverId = null);
 public record TripListRowDto(string Id, string Code, string Vertical, TripListRiderDto Rider,
     TripListDriverDto? Driver, string Route, decimal? DistanceKm, long FareGross, string Currency,
-    string PaymentMethod, string Status, DateTime CreatedAt);
+    string PaymentMethod, string Status, DateTime CreatedAt,
+    long Commission = 0, decimal CommissionRate = 0, string? PaymentStatus = null, int? DurationMin = null);
 
 public record TripDetailRiderDto(string Id, string Name, string PhoneMasked);
 public record TripDetailDriverDto(string Id, string Name, string? Plate, decimal? Rating);
@@ -70,7 +72,10 @@ public class GetAdminTripsHandler(IApplicationDbContext db) : IRequestHandler<Ge
             query = query.Where(t => t.PaymentMethod == pm);
 
         if (!string.IsNullOrWhiteSpace(req.DriverId))
-            query = query.Where(t => t.DriverId == req.DriverId);
+        {
+            var ids = await DriverKeys.BothAsync(db, req.DriverId, ct);
+            query = query.Where(t => ids.Contains(t.DriverId!));
+        }
 
         if (!string.IsNullOrWhiteSpace(req.RiderId))
             query = query.Where(t => t.RiderId == req.RiderId);
@@ -105,7 +110,8 @@ public class GetAdminTripsHandler(IApplicationDbContext db) : IRequestHandler<Ge
                 t.RiderId, t.DriverId,
                 t.PickupLabel, t.DropoffLabel,
                 t.DistanceM, t.FareGross, t.Currency,
-                t.PaymentMethod, t.CreatedAt
+                t.PaymentMethod, t.CreatedAt,
+                t.CommissionAmount, t.CommissionRate, t.DurationS, t.PaymentId
             })
             .ToListAsync(ct);
 
@@ -124,6 +130,10 @@ public class GetAdminTripsHandler(IApplicationDbContext db) : IRequestHandler<Ge
         var driverNames = await AdminTripDrivers.LoadNamesAsync(db, driverIds, ct);
 
         var riderMap  = riders.ToDictionary(u => u.Id);
+        var paymentIds = trips.Where(t => t.PaymentId != null).Select(t => t.PaymentId!).ToList();
+        var payments   = await db.Payments.Where(p => paymentIds.Contains(p.Id))
+            .Select(p => new { p.Id, p.Status }).ToDictionaryAsync(p => p.Id, p => p.Status.ToString().ToLower(), ct);
+        var cars       = await AdminTripDrivers.LoadCarsAsync(db, driverIds, ct);
 
         var rows = trips.Select(t =>
         {
@@ -131,7 +141,8 @@ public class GetAdminTripsHandler(IApplicationDbContext db) : IRequestHandler<Ge
             var driverUserId = t.DriverId ?? lastOffered.GetValueOrDefault(t.Id);
             TripListDriverDto? driver = null;
             if (driverUserId is not null && driverNames.TryGetValue(driverUserId, out var driverName))
-                driver = new TripListDriverDto(driverUserId, driverName);
+                driver = new TripListDriverDto(driverUserId, driverName,
+                    cars.GetValueOrDefault(driverUserId).Plate, cars.GetValueOrDefault(driverUserId).ProfileId);
 
             return new TripListRowDto(
                 t.Id, t.Code,
@@ -143,7 +154,9 @@ public class GetAdminTripsHandler(IApplicationDbContext db) : IRequestHandler<Ge
                 t.FareGross, t.Currency,
                 t.PaymentMethod.ToString().ToLower(),
                 AdminTripDrivers.DisplayState(t.JobState, lastOffered.ContainsKey(t.Id)),
-                t.CreatedAt);
+                t.CreatedAt, t.CommissionAmount, t.CommissionRate,
+                payments.GetValueOrDefault(t.PaymentId ?? ""),
+                t.DurationS.HasValue ? (int)Math.Round(t.DurationS.Value / 60m) : null);
         }).ToArray();
 
         var meta = new AdminPagedMeta(req.Page, perPage, total, lastPage, facets);

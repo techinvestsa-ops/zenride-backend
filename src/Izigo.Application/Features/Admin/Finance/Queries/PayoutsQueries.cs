@@ -14,7 +14,8 @@ public record PayoutAttemptDto(string Id, string Status, string? ProviderReferen
 
 public record PayoutRowDto(string Id, string DriverId, string DriverName,
     string DestinationMasked, long GrossAmount, long Fee, long NetAmount, string Currency,
-    string Status, string? FailureReason, long DriverCashOwed, DateTime CreatedAt);
+    string Status, string? FailureReason, long DriverCashOwed, DateTime CreatedAt,
+    string? DriverPhoneMasked = null, string? Bank = null);
 
 public record PayoutDetailDto(PayoutRowDto Payout, IEnumerable<PayoutAttemptDto> AttemptHistory,
     string? NameEnquiryResult);
@@ -74,15 +75,15 @@ public class GetAdminPayoutsHandler(IApplicationDbContext db)
             .ToListAsync(ct);
 
         var driverIds = payouts.Select(p => p.DriverId).Distinct().ToList();
-        var drivers   = await db.DriverProfiles
-            .Where(d => driverIds.Contains(d.Id))
-            .Select(d => new { d.Id, d.User.FirstName, d.User.LastName })
-            .ToDictionaryAsync(d => d.Id, ct);
+        var drivers   = (await db.DriverProfiles
+            .Where(d => driverIds.Contains(d.Id) || driverIds.Contains(d.UserId))
+            .Select(d => new { d.Id, d.UserId, d.User.FirstName, d.User.LastName, d.User.Phone })
+            .ToListAsync(ct)).ByEitherId(d => d.Id, d => d.UserId);
 
         var methodIds = payouts.Select(p => p.PayoutMethodId).Distinct().ToList();
         var methods   = await db.PayoutMethods
             .Where(m => methodIds.Contains(m.Id))
-            .Select(m => new { m.Id, m.AccountNumber, m.MobilePhone })
+            .Select(m => new { m.Id, m.AccountNumber, m.MobilePhone, m.Provider, m.BankCode, m.Method })
             .ToDictionaryAsync(m => m.Id, ct);
 
         var cashOwed = await db.DriverWallets
@@ -106,7 +107,9 @@ public class GetAdminPayoutsHandler(IApplicationDbContext db)
             return new PayoutRowDto(p.Id, p.DriverId,
                 drv is not null ? $"{drv.FirstName} {drv.LastName}".Trim() : "—",
                 dest, p.GrossAmount, p.Fee, p.NetAmount, p.Currency,
-                p.Status.ToString(), p.FailureReason, owed, p.CreatedAt);
+                p.Status.ToString().ToLower(), p.FailureReason, owed, p.CreatedAt,
+                drv is null ? null : Ops.Queries.GetLiveOpsHandler.MaskPhone(drv.Phone),
+                method?.Provider ?? method?.BankCode ?? method?.Method);
         }).ToArray();
 
         return AdminApiResponse.Ok(rows, new AdminPagedMeta(req.Page, perPage, total, lastPage, facets));
@@ -131,7 +134,7 @@ public class GetAdminPayoutDetailHandler(IApplicationDbContext db)
         if (payout is null) return null;
 
         var drv = await db.DriverProfiles
-            .Where(d => d.Id == payout.DriverId)
+            .Where(d => d.Id == payout.DriverId || d.UserId == payout.DriverId)
             .Select(d => new { d.User.FirstName, d.User.LastName })
             .FirstOrDefaultAsync(ct);
 
@@ -181,10 +184,10 @@ public class GetCashSettlementHandler(IApplicationDbContext db)
             .ToListAsync(ct);
 
         var driverIds = wallets.Select(w => w.DriverId).ToList();
-        var drivers   = await db.DriverProfiles
-            .Where(d => driverIds.Contains(d.Id))
-            .Select(d => new { d.Id, d.User.FirstName, d.User.LastName })
-            .ToDictionaryAsync(d => d.Id, ct);
+        var drivers   = (await db.DriverProfiles
+            .Where(d => driverIds.Contains(d.Id) || driverIds.Contains(d.UserId))
+            .Select(d => new { d.Id, d.UserId, d.User.FirstName, d.User.LastName })
+            .ToListAsync(ct)).ByEitherId(d => d.Id, d => d.UserId);
 
         // Days outstanding: from the oldest unsettled earning transaction
         var oldestTxDates = await db.DriverWalletTransactions

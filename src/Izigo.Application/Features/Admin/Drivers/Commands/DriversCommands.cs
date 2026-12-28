@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Safety.Helpers;
 using Izigo.Domain.Enums;
@@ -102,7 +103,7 @@ public class UpdateDriverVerticalsHandler(IApplicationDbContext db, IAuditServic
 
         // Validate against vehicle type (bikes cannot serve Package)
         var vehicle = await db.Vehicles
-            .FirstOrDefaultAsync(v => v.DriverId == cmd.DriverId && v.IsActive, ct);
+            .FirstOrDefaultAsync(v => (v.DriverId == driver.Id || v.DriverId == driver.UserId) && v.IsActive, ct);
         if (vehicle is not null && vehicle.Type == VehicleType.Bike &&
             newVerticals.Contains(Vertical.Package))
             return new(false, "VEHICLE_TYPE_INCOMPATIBLE");
@@ -129,8 +130,9 @@ public class UpdateDriverVehicleHandler(IApplicationDbContext db, IAuditService 
 {
     public async Task<DriverCommandResult> Handle(UpdateDriverVehicleCommand cmd, CancellationToken ct)
     {
+        var ids     = await DriverKeys.BothAsync(db, cmd.DriverId, ct);
         var vehicle = await db.Vehicles
-            .FirstOrDefaultAsync(v => v.DriverId == cmd.DriverId && v.IsActive, ct);
+            .FirstOrDefaultAsync(v => ids.Contains(v.DriverId) && v.IsActive, ct);
         if (vehicle is null) return new(false, "VEHICLE_NOT_FOUND");
 
         var before = new { vehicle.Plate, vehicle.Type };
@@ -336,6 +338,7 @@ public class BlockDriverHandler(IApplicationDbContext db, IAuditService audit,
 
         // Cancel active job with driver-fault handling
         await DriverHelpers.CancelActiveJobAsync(db, cmd.DriverId, cmd.StaffId, ct);
+        await DriverHelpers.CancelActiveJobAsync(db, driver.UserId, cmd.StaffId, ct);
 
         // Revoke all sessions
         var tokens = await db.RefreshTokens
@@ -344,7 +347,7 @@ public class BlockDriverHandler(IApplicationDbContext db, IAuditService audit,
 
         // Report stranded values
         var driverWallet = await db.DriverWallets
-            .FirstOrDefaultAsync(w => w.DriverId == cmd.DriverId, ct);
+            .FirstOrDefaultAsync(w => w.DriverId == driver.Id || w.DriverId == driver.UserId, ct);
         var cashOwed     = driverWallet?.PendingCashSettlement ?? 0L;
         var balance      = driverWallet?.AvailableBalance      ?? 0L;
 
@@ -387,7 +390,7 @@ public class UnblockDriverHandler(IApplicationDbContext db, IAuditService audit,
         // Re-check document expiry — expired docs block going online
         var now            = DateTime.UtcNow;
         var expiredDocs    = await db.DriverDocuments
-            .Where(d => d.DriverId == cmd.DriverId
+            .Where(d => (d.DriverId == driver.Id || d.DriverId == driver.UserId)
                      && d.Status == OnboardingStepStatus.Approved
                      && d.ExpiresAt.HasValue && d.ExpiresAt.Value < now)
             .Select(d => d.Type.ToString())

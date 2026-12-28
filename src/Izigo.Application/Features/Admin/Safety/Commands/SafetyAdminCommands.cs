@@ -1,4 +1,6 @@
 using Izigo.Application.Common.Interfaces;
+using Izigo.Application.Features.Safety.Helpers;
+using Izigo.Domain.Entities;
 using Izigo.Domain.Enums;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -7,13 +9,31 @@ namespace Izigo.Application.Features.Admin.Safety.Commands;
 
 public record SafetyCommandResult(bool Success, string? ErrorCode);
 
+internal static class SosHandling
+{
+    /// <summary>Adds what staff wrote under the reason the alert was raised, never over it.</summary>
+    public static void AddNote(IApplicationDbContext db, SosIncident incident, string staffId, string? text)
+    {
+        if (!string.IsNullOrWhiteSpace(text))
+            db.SosNotes.Add(new SosNote { IncidentId = incident.Id, StaffId = staffId, Text = text.Trim() });
+    }
+
+    /// <summary>Acting on an alert nobody had taken also takes it, so the response time is real.</summary>
+    public static void Take(SosIncident incident, string staffId)
+    {
+        incident.AcknowledgedAt        ??= DateTime.UtcNow;
+        incident.AcknowledgedByStaffId ??= staffId;
+    }
+}
+
 // ── POST /admin/safety/incidents/{id}/acknowledge ─────────────────────────────
 // Stops the pager escalation; records who owns it; starts the response clock.
 
 public record AcknowledgeSosIncidentCommand(string IncidentId, string StaffId, string StaffName)
     : IRequest<SafetyCommandResult>;
 
-public class AcknowledgeSosIncidentHandler(IApplicationDbContext db, IAuditService audit)
+public class AcknowledgeSosIncidentHandler(IApplicationDbContext db, IAuditService audit,
+    IRealtimeService? realtime = null)
     : IRequestHandler<AcknowledgeSosIncidentCommand, SafetyCommandResult>
 {
     public async Task<SafetyCommandResult> Handle(AcknowledgeSosIncidentCommand cmd, CancellationToken ct)
@@ -30,6 +50,7 @@ public class AcknowledgeSosIncidentHandler(IApplicationDbContext db, IAuditServi
             "SosIncident", cmd.IncidentId,
             before: before, after: new { AcknowledgedBy = cmd.StaffId }, ct: ct);
         await db.SaveChangesAsync(ct);
+        await SosFeed.ChangedAsync(realtime, incident, "An alert is being handled", ct);
         return new(true, null);
     }
 }
@@ -40,7 +61,8 @@ public class AcknowledgeSosIncidentHandler(IApplicationDbContext db, IAuditServi
 public record ResolveSosIncidentCommand(string IncidentId, string Outcome, string? Notes,
     string StaffId, string StaffName) : IRequest<SafetyCommandResult>;
 
-public class ResolveSosIncidentHandler(IApplicationDbContext db, IAuditService audit)
+public class ResolveSosIncidentHandler(IApplicationDbContext db, IAuditService audit,
+    IRealtimeService? realtime = null)
     : IRequestHandler<ResolveSosIncidentCommand, SafetyCommandResult>
 {
     private static readonly HashSet<string> ValidOutcomes =
@@ -58,12 +80,14 @@ public class ResolveSosIncidentHandler(IApplicationDbContext db, IAuditService a
         var before = new { incident.Status, incident.Outcome };
         incident.Status  = SosStatus.Resolved;
         incident.Outcome = cmd.Outcome.ToLower();
-        incident.Notes   = cmd.Notes;
+        SosHandling.Take(incident, cmd.StaffId);
+        SosHandling.AddNote(db, incident, cmd.StaffId, cmd.Notes);
 
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.SosResolve,
             "SosIncident", cmd.IncidentId, reason: cmd.Outcome,
             before: before, after: new { Status = "resolved", Outcome = cmd.Outcome }, ct: ct);
         await db.SaveChangesAsync(ct);
+        await SosFeed.ChangedAsync(realtime, incident, "An alert was closed", ct);
         return new(true, null);
     }
 }
@@ -75,7 +99,8 @@ public record EscalateSosIncidentCommand(string IncidentId, string Authority,
     string? Reference, string? Notes, string StaffId, string StaffName)
     : IRequest<SafetyCommandResult>;
 
-public class EscalateSosIncidentHandler(IApplicationDbContext db, IAuditService audit)
+public class EscalateSosIncidentHandler(IApplicationDbContext db, IAuditService audit,
+    IRealtimeService? realtime = null)
     : IRequestHandler<EscalateSosIncidentCommand, SafetyCommandResult>
 {
     public async Task<SafetyCommandResult> Handle(EscalateSosIncidentCommand cmd, CancellationToken ct)
@@ -88,8 +113,9 @@ public class EscalateSosIncidentHandler(IApplicationDbContext db, IAuditService 
         incident.Status             = SosStatus.Escalated;
         incident.AuthorityName      = cmd.Authority;
         incident.AuthorityReference = cmd.Reference;
-        incident.Notes              = cmd.Notes;
         incident.Outcome            = "escalated";
+        SosHandling.Take(incident, cmd.StaffId);
+        SosHandling.AddNote(db, incident, cmd.StaffId, cmd.Notes);
 
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.SosEscalate,
             "SosIncident", cmd.IncidentId, reason: $"Escalated to {cmd.Authority}",
@@ -97,6 +123,7 @@ public class EscalateSosIncidentHandler(IApplicationDbContext db, IAuditService 
             after: new { Status = "escalated", Authority = cmd.Authority, Reference = cmd.Reference },
             ct: ct);
         await db.SaveChangesAsync(ct);
+        await SosFeed.ChangedAsync(realtime, incident, "The authorities were called", ct);
         return new(true, null);
     }
 }

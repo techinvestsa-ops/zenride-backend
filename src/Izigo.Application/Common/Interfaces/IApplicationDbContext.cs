@@ -57,6 +57,7 @@ public interface IApplicationDbContext
     DbSet<SupportTicketMessage> SupportTicketMessages { get; }
     DbSet<AccountReport> AccountReports { get; }
     DbSet<SosIncident> SosIncidents { get; }
+    DbSet<SosNote> SosNotes { get; }
     DbSet<Coupon> Coupons { get; }
     DbSet<Broadcast> Broadcasts { get; }
     DbSet<Incentive> Incentives { get; }

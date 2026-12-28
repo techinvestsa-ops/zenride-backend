@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Rides.Helpers;
 using Izigo.Application.Common.Models;
@@ -15,7 +16,7 @@ public record LiveJobRiderDto(string Id, string Name, string PhoneMasked);
 public record LiveJobDriverDto(string Id, string Name, string? Plate);
 public record LiveJobDto(string Id, string State, LiveJobRiderDto Rider, LiveJobDriverDto? Driver,
     string PickupLabel, string DropoffLabel, long FareGross, string Currency,
-    string PaymentMethod, DateTime CreatedAt);
+    string PaymentMethod, DateTime CreatedAt, string Code = "", string Vertical = "ride");
 
 public record LiveOpsDto(
     IEnumerable<LiveJobDto> Jobs,
@@ -24,7 +25,8 @@ public record LiveOpsDto(
     decimal? AvgPickupEtaMin);
 
 public record DriverOnlineDto(string Id, string Name, string? Plate, decimal? Lat, decimal? Lng,
-    decimal? Heading, string? Zone, string State, string? Vertical, DateTime? LastPingAt);
+    decimal? Heading, string? Zone, string State, string? Vertical, DateTime? LastPingAt,
+    string? VehicleType = null);
 
 public record DemandZoneDto(string ZoneId, string ZoneName, string DemandLevel, decimal Multiplier,
     int UnmatchedCount, string? Polygon);
@@ -73,8 +75,9 @@ public class GetLiveOpsHandler(IApplicationDbContext db, IOptions<OpsSettings> o
             .Select(d => new { d.Id, d.UserId, d.User.FirstName, d.User.LastName })
             .ToListAsync(ct);
 
+        var carOwners = driverIds.Concat(drivers.SelectMany(d => new[] { d.Id, d.UserId })).Distinct().ToList();
         var vehicles = await db.Vehicles
-            .Where(v => driverIds.Contains(v.DriverId) && v.IsActive)
+            .Where(v => carOwners.Contains(v.DriverId) && v.IsActive)
             .Select(v => new { v.DriverId, v.Plate })
             .ToListAsync(ct);
 
@@ -83,7 +86,7 @@ public class GetLiveOpsHandler(IApplicationDbContext db, IOptions<OpsSettings> o
             .SelectMany(d => new[] { (Key: d.UserId, d), (Key: d.Id, d) })
             .GroupBy(x => x.Key)
             .ToDictionary(g => g.Key, g => g.First().d);
-        var plateMap  = vehicles.ToDictionary(v => v.DriverId, v => v.Plate);
+        var plateMap  = vehicles.GroupBy(v => v.DriverId).ToDictionary(g => g.Key, g => g.First().Plate);
 
         var jobs = trips.Select(t =>
         {
@@ -91,7 +94,7 @@ public class GetLiveOpsHandler(IApplicationDbContext db, IOptions<OpsSettings> o
             LiveJobDriverDto? driver = null;
             if (t.DriverId is not null && driverMap.TryGetValue(t.DriverId, out var dp))
                 driver = new LiveJobDriverDto(t.DriverId, $"{dp.FirstName} {dp.LastName}".Trim(),
-                    plateMap.GetValueOrDefault(dp.Id) ?? plateMap.GetValueOrDefault(t.DriverId));
+                    plateMap.GetValueOrDefault(dp.Id) ?? plateMap.GetValueOrDefault(dp.UserId));
 
             return new LiveJobDto(
                 t.Id,
@@ -102,7 +105,7 @@ public class GetLiveOpsHandler(IApplicationDbContext db, IOptions<OpsSettings> o
                 t.PickupLabel, t.DropoffLabel,
                 t.FareGross, t.Currency,
                 t.PaymentMethod.ToString(),
-                t.CreatedAt);
+                t.CreatedAt, t.Code, t.Vertical.ToString().ToLower());
         }).ToArray();
 
         var offersPending = trips.Count(t => t.JobState is JobState.Broadcasting or JobState.Offered);
@@ -119,10 +122,10 @@ public class GetLiveOpsHandler(IApplicationDbContext db, IOptions<OpsSettings> o
         if (enRoute.Any())
         {
             var driverLocs = await db.DriverProfiles
-                .Where(d => enRoute.Select(e => e.DriverId).Contains(d.Id))
-                .Select(d => new { d.Id, d.LastLat, d.LastLng })
+                .Where(d => driverIds.Contains(d.Id) || driverIds.Contains(d.UserId))
+                .Select(d => new { d.Id, d.UserId, d.LastLat, d.LastLng })
                 .ToListAsync(ct);
-            var locMap = driverLocs.ToDictionary(d => d.Id);
+            var locMap = driverLocs.ByEitherId(d => d.Id, d => d.UserId);
 
             var etas = enRoute
                 .Select(t =>
@@ -201,6 +204,7 @@ public class GetDriversOnlineHandler(IApplicationDbContext db)
             .Select(d => new
             {
                 d.Id,
+                d.UserId,
                 d.User.FirstName,
                 d.User.LastName,
                 d.LastLat,
@@ -212,14 +216,15 @@ public class GetDriversOnlineHandler(IApplicationDbContext db)
             .Take(500) // cap server-side
             .ToListAsync(ct);
 
-        var driverIds = drivers.Select(d => d.Id).ToList();
+        var driverIds = drivers.SelectMany(d => new[] { d.Id, d.UserId }).ToList();
 
         var vehicles = await db.Vehicles
             .Where(v => driverIds.Contains(v.DriverId) && v.IsActive)
-            .Select(v => new { v.DriverId, v.Plate })
+            .Select(v => new { v.DriverId, v.Plate, v.Type })
             .ToListAsync(ct);
 
-        var plateMap = vehicles.ToDictionary(v => v.DriverId, v => v.Plate);
+        var plateMap = vehicles.GroupBy(v => v.DriverId).ToDictionary(g => g.Key, g => g.First().Plate);
+        var typeMap  = vehicles.GroupBy(v => v.DriverId).ToDictionary(g => g.Key, g => g.First().Type.ToString().ToLower());
 
         // Load zones to assign each driver to a zone
         var zones = await db.Zones
@@ -253,16 +258,16 @@ public class GetDriversOnlineHandler(IApplicationDbContext db)
                 .FirstOrDefault();
             var zoneName = nearestZone?.Dist < 10 ? nearestZone.Name : null; // within 10 km
 
-            var state    = activeSet.Contains(d.Id) ? "on_trip" : "idle";
+            var state    = activeSet.Contains(d.Id) || activeSet.Contains(d.UserId) ? "on_trip" : "idle";
             var vertical = d.VerticalsAllowed.FirstOrDefault().ToString();
 
             return new DriverOnlineDto(
                 d.Id,
                 $"{d.FirstName} {d.LastName}".Trim(),
-                plateMap.GetValueOrDefault(d.Id),
+                plateMap.GetValueOrDefault(d.UserId) ?? plateMap.GetValueOrDefault(d.Id),
                 d.LastLat, d.LastLng, d.LastHeading,
                 zoneName, state, vertical,
-                d.LastLocationAt);
+                d.LastLocationAt, typeMap.GetValueOrDefault(d.UserId) ?? typeMap.GetValueOrDefault(d.Id));
         }).ToList();
 
         // Apply filters
@@ -468,7 +473,8 @@ public class GetLocationHistoryHandler(IApplicationDbContext db, IAuditService a
         var exists = await db.DriverProfiles.AnyAsync(d => d.Id == req.DriverId, ct);
         if (!exists) return null;
 
-        var query = db.DriverLocationPoints.Where(p => p.DriverId == req.DriverId);
+        var ids   = await DriverKeys.BothAsync(db, req.DriverId, ct);
+        var query = db.DriverLocationPoints.Where(p => ids.Contains(p.DriverId));
 
         if (req.From.HasValue)  query = query.Where(p => p.RecordedAt >= req.From.Value);
         if (req.To.HasValue)    query = query.Where(p => p.RecordedAt <= req.To.Value);

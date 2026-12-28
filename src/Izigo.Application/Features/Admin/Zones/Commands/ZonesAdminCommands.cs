@@ -90,7 +90,7 @@ public class UpdateZoneHandler(IApplicationDbContext db, IAuditService audit)
 
 public record UpdateContentCommand(string Key, string Market,
     string? ContentFr, string? ContentEn,
-    bool Publish, string StaffId, string StaffName) : IRequest<ZoneCommandResult>;
+    bool Publish, string StaffId, string StaffName, string? ContentAr = null) : IRequest<ZoneCommandResult>;
 
 public class UpdateContentHandler(IApplicationDbContext db, IAuditService audit)
     : IRequestHandler<UpdateContentCommand, ZoneCommandResult>
@@ -123,6 +123,13 @@ public class UpdateContentHandler(IApplicationDbContext db, IAuditService audit)
 
         if (cmd.ContentFr is not null) await UpsertPage(cmd.Key, "fr", cmd.ContentFr);
         if (cmd.ContentEn is not null) await UpsertPage(cmd.Key, "en", cmd.ContentEn);
+
+        if (cmd.ContentAr is not null) await UpsertPage(cmd.Key, "ar", cmd.ContentAr);
+
+        // Every language of a page is shown or hidden together.
+        var saved = await db.AppPages.Where(p => p.Slug == cmd.Key && p.Market == cmd.Market).ToListAsync(ct);
+        foreach (var page in saved.Concat(db.AppPages.Local.Where(p => p.Slug == cmd.Key && p.Market == cmd.Market)))
+            page.IsPublished = cmd.Publish;
 
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.ConfigChange,
             "AppPage", cmd.Key, reason: $"Content {(cmd.Publish ? "published" : "saved as draft")}",

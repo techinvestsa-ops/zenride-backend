@@ -146,7 +146,8 @@ public class RejectPayoutHandler(IApplicationDbContext db, IAuditService audit)
         payout.RejectionReason = cmd.Reason;
 
         // Return funds to driver's available balance
-        var wallet = await db.DriverWallets.FirstOrDefaultAsync(w => w.DriverId == payout.DriverId, ct);
+        var ids    = await DriverKeys.BothAsync(db, payout.DriverId, ct);
+        var wallet = await db.DriverWallets.FirstOrDefaultAsync(w => ids.Contains(w.DriverId), ct);
         if (wallet is not null)
         {
             wallet.AvailableBalance += payout.GrossAmount;
@@ -223,7 +224,8 @@ public class NetOffCashHandler(IApplicationDbContext db, IAuditService audit)
         if (payout is null) return new(false, "PAYOUT_NOT_FOUND");
         if (payout.Status != PaymentStatus.Pending) return new(false, "PAYOUT_NOT_PENDING");
 
-        var wallet = await db.DriverWallets.FirstOrDefaultAsync(w => w.DriverId == payout.DriverId, ct);
+        var ids    = await DriverKeys.BothAsync(db, payout.DriverId, ct);
+        var wallet = await db.DriverWallets.FirstOrDefaultAsync(w => ids.Contains(w.DriverId), ct);
         if (wallet is null) return new(false, "DRIVER_WALLET_NOT_FOUND");
         if (wallet.PendingCashSettlement <= 0) return new(false, "NO_CASH_OWED");
 
@@ -318,7 +320,8 @@ public class RecordCashSettlementHandler(IApplicationDbContext db, IAuditService
 {
     public async Task<FinanceCommandResult> Handle(RecordCashSettlementCommand cmd, CancellationToken ct)
     {
-        var wallet = await db.DriverWallets.FirstOrDefaultAsync(w => w.DriverId == cmd.DriverId, ct);
+        var ids    = await DriverKeys.BothAsync(db, cmd.DriverId, ct);
+        var wallet = await db.DriverWallets.FirstOrDefaultAsync(w => ids.Contains(w.DriverId), ct);
         if (wallet is null) return new(false, "DRIVER_NOT_FOUND");
         if (cmd.Amount <= 0) return new(false, "INVALID_AMOUNT");
         if (cmd.Amount > wallet.PendingCashSettlement) return new(false, "AMOUNT_EXCEEDS_OWED");
@@ -358,7 +361,8 @@ public class WriteOffCashSettlementHandler(IApplicationDbContext db, IAuditServi
 {
     public async Task<FinanceCommandResult> Handle(WriteOffCashSettlementCommand cmd, CancellationToken ct)
     {
-        var wallet = await db.DriverWallets.FirstOrDefaultAsync(w => w.DriverId == cmd.DriverId, ct);
+        var ids    = await DriverKeys.BothAsync(db, cmd.DriverId, ct);
+        var wallet = await db.DriverWallets.FirstOrDefaultAsync(w => ids.Contains(w.DriverId), ct);
         if (wallet is null) return new(false, "DRIVER_NOT_FOUND");
         if (cmd.Amount <= 0 || cmd.Amount > wallet.PendingCashSettlement)
             return new(false, "INVALID_AMOUNT");

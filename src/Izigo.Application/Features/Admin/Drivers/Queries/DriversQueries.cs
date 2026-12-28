@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Admin.Zones;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Models;
@@ -16,7 +17,11 @@ public record DriverRowDto(
     bool IsOnline, int TotalTrips, long LifetimeEarnings, long CashOwed,
     long WalletBalance, string Currency, decimal Rating,
     int? DocsExpiringDays, string Status,
-    long ReportedPaid = 0);   // cash the driver says they remitted; confirm before settling
+    long ReportedPaid = 0,
+    string? Vehicle = null, string? Plate = null, string? VehicleType = null,
+    IReadOnlyList<string>? Verticals = null, string? Zone = null,
+    decimal? AcceptanceRate = null, decimal? CompletionRate = null, decimal? CancellationRate = null,
+    DateTime? JoinedAt = null);   // cash the driver says they remitted; confirm before settling
 
 public record DriverVehicleDto(string? Make, string? Model, int? Year, string? Color,
     string? Plate, string? Type, int Seats);
@@ -57,6 +62,8 @@ public record GetAdminDriversQuery(
 public class GetAdminDriversHandler(IApplicationDbContext db)
     : IRequestHandler<GetAdminDriversQuery, object>
 {
+    private const int ExpiryWarningDays = 30;
+
     public async Task<object> Handle(GetAdminDriversQuery req, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
@@ -86,11 +93,12 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
             {
                 d.Id, d.UserId, d.KycStatus, d.IsOnline, d.AcceptanceRate,
                 d.CompletionRate, d.CancellationRate, d.TotalTripsCompleted,
-                d.User.FirstName, d.User.LastName, d.User.Phone, d.User.Status
+                d.User.FirstName, d.User.LastName, d.User.Phone, d.User.Status,
+                d.User.Rating, d.User.CreatedAt, d.VerticalsAllowed, d.LastLat, d.LastLng
             })
             .ToListAsync(ct);
 
-        var driverIds = profiles.Select(d => d.Id).ToList();
+        var driverIds = profiles.SelectMany(d => new[] { d.Id, d.UserId }).ToList();
 
         // Vehicle type filter
         if (!string.IsNullOrWhiteSpace(req.VehicleType) &&
@@ -99,8 +107,8 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
             var driverIdsWithVehicle = await db.Vehicles
                 .Where(v => driverIds.Contains(v.DriverId) && v.IsActive && v.Type == vt)
                 .Select(v => v.DriverId).ToListAsync(ct);
-            profiles = profiles.Where(d => driverIdsWithVehicle.Contains(d.Id)).ToList();
-            driverIds = profiles.Select(d => d.Id).ToList();
+            profiles = profiles.Where(d => driverIdsWithVehicle.Contains(d.Id) || driverIdsWithVehicle.Contains(d.UserId)).ToList();
+            driverIds = profiles.SelectMany(d => new[] { d.Id, d.UserId }).ToList();
         }
 
         // Driver wallets for cash owed
@@ -108,7 +116,11 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
             .Where(w => driverIds.Contains(w.DriverId))
             .Select(w => new { w.Id, w.DriverId, w.AvailableBalance, w.PendingCashSettlement })
             .ToListAsync(ct);
-        var walletMap = wallets.ToDictionary(w => w.DriverId);
+        // Whatever id a row was saved under, file it under the profile.
+        var profileOf = profiles.ByEitherId(d => d.Id, d => d.UserId).ToDictionary(p => p.Key, p => p.Value.Id);
+        string Key(string driverId) => profileOf.GetValueOrDefault(driverId, driverId);
+
+        var walletMap = wallets.GroupBy(w => Key(w.DriverId)).ToDictionary(g => g.Key, g => g.First());
         var walletIds = wallets.Select(w => w.Id).ToList();
         var reportedPaid = await db.DriverWalletTransactions
             .Where(t => walletIds.Contains(t.DriverWalletId) &&
@@ -120,9 +132,9 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
         if (req.HasCashOwed == true)
         {
             var withCash = wallets.Where(w => w.PendingCashSettlement > 0)
-                .Select(w => w.DriverId).ToHashSet();
+                .Select(w => Key(w.DriverId)).ToHashSet();
             profiles = profiles.Where(d => withCash.Contains(d.Id)).ToList();
-            driverIds = profiles.Select(d => d.Id).ToList();
+            driverIds = profiles.SelectMany(d => new[] { d.Id, d.UserId }).ToList();
         }
 
         // Docs expiring filter
@@ -137,12 +149,12 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
                 .Select(d => new { d.DriverId, d.ExpiresAt })
                 .ToListAsync(ct);
 
-            var filteredDriverIds = expiringDocs.Select(d => d.DriverId).Distinct().ToHashSet();
+            var filteredDriverIds = expiringDocs.Select(d => Key(d.DriverId)).ToHashSet();
             profiles = profiles.Where(d => filteredDriverIds.Contains(d.Id)).ToList();
-            driverIds = profiles.Select(d => d.Id).ToList();
+            driverIds = profiles.SelectMany(d => new[] { d.Id, d.UserId }).ToList();
 
             docsExpiringMap = expiringDocs
-                .GroupBy(d => d.DriverId)
+                .GroupBy(d => Key(d.DriverId))
                 .ToDictionary(g => g.Key, g =>
                     (int)Math.Ceiling((g.Min(d => d.ExpiresAt!.Value) - now).TotalDays));
         }
@@ -154,7 +166,7 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
             .GroupBy(t => t.DriverId!)
             .Select(g => new { DriverId = g.Key, Total = g.Sum(t => (long)t.DriverEarnings) })
             .ToListAsync(ct);
-        var earningsMap = earnings.ToDictionary(e => e.DriverId, e => e.Total);
+        var earningsMap = earnings.GroupBy(e => Key(e.DriverId)).ToDictionary(g => g.Key, g => g.Sum(e => e.Total));
 
         var facets = new Dictionary<string, Dictionary<string, int>>
         {
@@ -167,10 +179,26 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
         var lastPage = (int)Math.Ceiling((double)total / perPage);
         var paged    = profiles.Skip((req.Page - 1) * perPage).Take(perPage).ToList();
 
+        var pageIds = paged.SelectMany(d => new[] { d.Id, d.UserId }).ToList();
+        var cars = (await db.Vehicles.Where(v => pageIds.Contains(v.DriverId) && v.IsActive)
+                .Select(v => new { v.DriverId, v.Make, v.Model, v.Plate, v.Type }).ToListAsync(ct))
+            .GroupBy(v => Key(v.DriverId)).ToDictionary(g => g.Key, g => g.First());
+        var zones = await NearestZone.LoadAsync(db, req.Market, ct);
+
+        // Always say which papers are about to run out, not only when asked to filter by it.
+        var soon = now.AddDays(ExpiryWarningDays);
+        docsExpiringMap ??= (await db.DriverDocuments
+                .Where(d => pageIds.Contains(d.DriverId) && d.ExpiresAt != null && d.ExpiresAt <= soon
+                         && d.Status == OnboardingStepStatus.Approved)
+                .Select(d => new { d.DriverId, d.ExpiresAt }).ToListAsync(ct))
+            .GroupBy(d => Key(d.DriverId))
+            .ToDictionary(g => g.Key, g => (int)Math.Ceiling((g.Min(d => d.ExpiresAt!.Value) - now).TotalDays));
+
         var currency = await MarketMoney.CurrencyAsync(db, ct);
         var result = paged.Select(d =>
         {
             walletMap.TryGetValue(d.Id, out var wallet);
+            cars.TryGetValue(d.Id, out var car);
             return new DriverRowDto(
                 d.Id,
                 $"{d.FirstName} {d.LastName}".Trim(),
@@ -182,10 +210,14 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
                 wallet?.PendingCashSettlement ?? 0,
                 wallet?.AvailableBalance ?? 0,
                 currency,
-                0m, // rating is on User.Rating via DriverProfile — can join if needed
-                docsExpiringMap?.GetValueOrDefault(d.Id),
+                d.Rating,
+                docsExpiringMap.TryGetValue(d.Id, out var days) ? days : null,
                 d.Status.ToString().ToLower(),
-                wallet is null ? 0 : reportedPaid.GetValueOrDefault(wallet.Id));
+                wallet is null ? 0 : reportedPaid.GetValueOrDefault(wallet.Id),
+                car is null ? null : $"{car.Make} {car.Model}".Trim(), car?.Plate, car?.Type.ToString().ToLower(),
+                d.VerticalsAllowed.Select(v => v.ToString().ToLower()).ToList(),
+                zones.Of(d.LastLat, d.LastLng)?.Name,
+                d.AcceptanceRate, d.CompletionRate, d.CancellationRate, d.CreatedAt);
         }).ToArray();
 
         return AdminApiResponse.Ok(result, new AdminPagedMeta(req.Page, perPage, total, lastPage, facets));
@@ -213,23 +245,24 @@ public class GetAdminDriverDetailHandler(IApplicationDbContext db)
             .FirstOrDefaultAsync(ct);
 
         if (driver is null) return null;
+        var ids = new[] { driver.DriverId, driver.UserId };
 
         var vehicle = await db.Vehicles
-            .Where(v => v.DriverId == req.DriverId && v.IsActive)
+            .Where(v => ids.Contains(v.DriverId) && v.IsActive)
             .Select(v => new DriverVehicleDto(v.Make, v.Model, v.Year, v.Color, v.Plate, v.Type.ToString(), v.Seats))
             .FirstOrDefaultAsync(ct);
 
         var driverWallet = await db.DriverWallets
-            .Where(w => w.DriverId == req.DriverId)
+            .Where(w => ids.Contains(w.DriverId))
             .Select(w => new { w.AvailableBalance, w.PendingCashSettlement })
             .FirstOrDefaultAsync(ct);
 
         var lifetimeEarnings = await db.Trips
-            .Where(t => t.DriverId == req.DriverId && t.JobState == JobState.Completed)
+            .Where(t => ids.Contains(t.DriverId!) && t.JobState == JobState.Completed)
             .SumAsync(t => (long)t.DriverEarnings, ct);
 
         var payoutMethod = await db.PayoutMethods
-            .Where(pm => pm.DriverId == req.DriverId && pm.IsDefault)
+            .Where(pm => ids.Contains(pm.DriverId) && pm.IsDefault)
             .Select(pm => new { pm.Method, pm.AccountNumber, pm.MobilePhone })
             .FirstOrDefaultAsync(ct);
 
@@ -241,7 +274,7 @@ public class GetAdminDriverDetailHandler(IApplicationDbContext db)
                 : null;
 
         var docs = await db.DriverDocuments
-            .Where(d => d.DriverId == req.DriverId)
+            .Where(d => ids.Contains(d.DriverId))
             .Select(d => new DriverDocumentDto(d.Id, d.Type.ToString(), d.Status.ToString(), d.ExpiresAt, d.ReviewedAt))
             .ToListAsync(ct);
 
@@ -278,13 +311,14 @@ public class GetDriverJobsHandler(IApplicationDbContext db)
     {
         var exists = await db.DriverProfiles.AnyAsync(d => d.Id == req.DriverId, ct);
         if (!exists) return null;
+        var ids = await DriverKeys.BothAsync(db, req.DriverId, ct);
 
         var perPage  = Math.Max(1, Math.Min(100, req.PerPage));
-        var total    = await db.Trips.CountAsync(t => t.DriverId == req.DriverId, ct);
+        var total    = await db.Trips.CountAsync(t => ids.Contains(t.DriverId!), ct);
         var lastPage = (int)Math.Ceiling((double)total / perPage);
 
         var jobs = await db.Trips
-            .Where(t => t.DriverId == req.DriverId)
+            .Where(t => ids.Contains(t.DriverId!))
             .OrderByDescending(t => t.CreatedAt)
             .Skip((req.Page - 1) * perPage)
             .Take(perPage)
@@ -313,14 +347,15 @@ public class GetDriverRatingsHandler(IApplicationDbContext db)
     {
         var exists = await db.DriverProfiles.AnyAsync(d => d.Id == req.DriverId, ct);
         if (!exists) return null;
+        var ids = await DriverKeys.BothAsync(db, req.DriverId, ct);
 
         var perPage  = Math.Max(1, Math.Min(100, req.PerPage));
         var total    = await db.Trips.CountAsync(
-            t => t.DriverId == req.DriverId && t.RatingByRider.HasValue, ct);
+            t => ids.Contains(t.DriverId!) && t.RatingByRider.HasValue, ct);
         var lastPage = (int)Math.Ceiling((double)total / perPage);
 
         var ratings = await db.Trips
-            .Where(t => t.DriverId == req.DriverId && t.RatingByRider.HasValue)
+            .Where(t => ids.Contains(t.DriverId!) && t.RatingByRider.HasValue)
             .OrderByDescending(t => t.CompletedAt)
             .Skip((req.Page - 1) * perPage)
             .Take(perPage)

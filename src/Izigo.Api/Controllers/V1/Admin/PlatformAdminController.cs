@@ -86,6 +86,18 @@ public class PlatformAdminController : AdminBaseController
         return Ok(await Mediator.Send(new GetAdminContentQuery(Market), ct));
     }
 
+    /// <summary>One page's whole text in every language, for editing.</summary>
+    [HttpGet("api/v1/admin/content/{key}")]
+    public async Task<IActionResult> GetContentPage(string key, CancellationToken ct = default)
+    {
+        var check = CheckPermission("content.view");
+        if (check is not null) return check;
+        var page = await Mediator.Send(new GetAdminContentPageQuery(key, Market), ct);
+        return page is null
+            ? NotFound(new { success = false, error = new { code = "PAGE_NOT_FOUND" } })
+            : Ok(new { success = true, data = page });
+    }
+
     [HttpPut("api/v1/admin/content/{key}")]
     public async Task<IActionResult> UpdateContent(string key,
         [FromBody] UpdateContentRequest req, CancellationToken ct = default)
@@ -95,7 +107,7 @@ public class PlatformAdminController : AdminBaseController
 
         var result = await Mediator.Send(new UpdateContentCommand(
             key, Market, req.Fr, req.En, req.Publish,
-            StaffId, CurrentStaff.Email ?? StaffId), ct);
+            StaffId, CurrentStaff.Email ?? StaffId, req.Ar), ct);
 
         return result.Success
             ? Ok(new { success = true })
@@ -370,7 +382,7 @@ public record CreateZoneRequest(string Name, string PolygonGeoJson, string[]? Ve
     string? Status, decimal CenterLat, decimal CenterLng);
 public record UpdateZoneRequest(string? Name, string? Status, string[]? Verticals,
     string? PolygonGeoJson);
-public record UpdateContentRequest(string? Fr, string? En, bool Publish = true);
+public record UpdateContentRequest(string? Fr, string? En, bool Publish = true, string? Ar = null);
 public record CreateBannerRequest(string ImageUrl, string? DeepLink, string? Placement,
     DateTime? StartsAt, DateTime? EndsAt, int Order = 0);
 public record UpdateVersionConfigRequest(string Platform, string Latest, string Minimum,

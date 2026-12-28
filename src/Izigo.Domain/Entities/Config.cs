@@ -74,6 +74,8 @@ public class AppPage : BaseEntity
     public string Language { get; set; } = "fr";
     public string ContentFormat { get; set; } = "markdown";   // html | markdown
     public string Content { get; set; } = string.Empty;
+    /// <summary>When false, the apps use their built-in text.</summary>
+    public bool IsPublished { get; set; } = true;
     public new DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 

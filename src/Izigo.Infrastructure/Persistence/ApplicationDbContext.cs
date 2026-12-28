@@ -50,6 +50,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<SupportTicketMessage> SupportTicketMessages => Set<SupportTicketMessage>();
     public DbSet<AccountReport> AccountReports => Set<AccountReport>();
     public DbSet<SosIncident> SosIncidents => Set<SosIncident>();
+    public DbSet<SosNote> SosNotes => Set<SosNote>();
     public DbSet<Coupon> Coupons => Set<Coupon>();
     public DbSet<Broadcast> Broadcasts => Set<Broadcast>();
     public DbSet<Incentive> Incentives => Set<Incentive>();
@@ -96,6 +97,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         modelBuilder.Entity<Trip>().HasIndex(t => new { t.Market, t.JobState, t.CreatedAt });
 
         // Every open tracking page asks by token every few seconds.
+        modelBuilder.Entity<SosNote>().HasIndex(n => n.IncidentId);
+        modelBuilder.Entity<AppPage>().Property(p => p.IsPublished).HasDefaultValue(true);
         modelBuilder.Entity<TripShare>().Property(s => s.Token).HasMaxLength(64);
         modelBuilder.Entity<TripShare>().HasIndex(s => s.Token).IsUnique();
         modelBuilder.Entity<TripShare>().HasIndex(s => s.SubjectId);

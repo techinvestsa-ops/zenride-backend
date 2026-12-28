@@ -164,12 +164,12 @@ public class GetPageHandler(IApplicationDbContext db) : IRequestHandler<GetPageQ
 
         // Try exact language match first, then fall back to 'fr'
         var page = await db.AppPages
-            .Where(p => p.Slug == req.Slug &&
+            .Where(p => p.Slug == req.Slug && p.IsPublished &&
                         (p.Market == req.Market || p.Market == "") &&
                         p.Language == req.Language)
             .FirstOrDefaultAsync(ct)
             ?? await db.AppPages
-                .Where(p => p.Slug == req.Slug &&
+                .Where(p => p.Slug == req.Slug && p.IsPublished &&
                             (p.Market == req.Market || p.Market == ""))
                 .FirstOrDefaultAsync(ct);
 

@@ -107,7 +107,7 @@ public class TriggerSosHandler(IApplicationDbContext db, IRealtimeService realti
 
 public record ResolveSosCommand(string UserId, string SosId) : IRequest<SosDto>;
 
-public class ResolveSosHandler(IApplicationDbContext db)
+public class ResolveSosHandler(IApplicationDbContext db, IRealtimeService? realtime = null)
     : IRequestHandler<ResolveSosCommand, SosDto>
 {
     public async Task<SosDto> Handle(ResolveSosCommand cmd, CancellationToken ct)
@@ -122,6 +122,7 @@ public class ResolveSosHandler(IApplicationDbContext db)
         incident.Status  = SosStatus.Resolved;
         incident.Outcome = "resolved";
         await db.SaveChangesAsync(ct);
+        await SosFeed.ChangedAsync(realtime, incident, "The person who raised it closed it", ct);
 
         return new SosDto(incident.Id, incident.Status.ToString().ToLower(),
             incident.Source, (double)incident.Lat, (double)incident.Lng,

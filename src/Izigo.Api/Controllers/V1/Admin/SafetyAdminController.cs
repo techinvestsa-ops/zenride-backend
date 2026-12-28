@@ -21,7 +21,7 @@ public class SafetyAdminController : AdminBaseController
         [FromQuery] int page = 1, [FromQuery] int per_page = 25,
         CancellationToken ct = default)
     {
-        var check = CheckPermission("dashboard.view");
+        var check = CheckPermission("safety.view");
         if (check is not null) return check;
 
         return Ok(await Mediator.Send(
@@ -34,7 +34,7 @@ public class SafetyAdminController : AdminBaseController
     [HttpGet("incidents/{id}")]
     public async Task<IActionResult> GetIncident(string id, CancellationToken ct = default)
     {
-        var check = CheckPermission("dashboard.view");
+        var check = CheckPermission("safety.view");
         if (check is not null) return check;
 
         var dto = await Mediator.Send(new GetSosIncidentDetailQuery(id), ct);
@@ -49,7 +49,7 @@ public class SafetyAdminController : AdminBaseController
     [HttpPost("incidents/{id}/acknowledge")]
     public async Task<IActionResult> AcknowledgeIncident(string id, CancellationToken ct = default)
     {
-        var check = CheckPermission("dashboard.view");
+        var check = CheckPermission("safety.write");
         if (check is not null) return check;
 
         var result = await Mediator.Send(new AcknowledgeSosIncidentCommand(
@@ -70,7 +70,7 @@ public class SafetyAdminController : AdminBaseController
     public async Task<IActionResult> ResolveIncident(string id,
         [FromBody] ResolveIncidentRequest req, CancellationToken ct = default)
     {
-        var check = CheckPermission("dashboard.view");
+        var check = CheckPermission("safety.write");
         if (check is not null) return check;
 
         if (string.IsNullOrWhiteSpace(req.Outcome))
@@ -94,7 +94,7 @@ public class SafetyAdminController : AdminBaseController
     public async Task<IActionResult> EscalateIncident(string id,
         [FromBody] EscalateIncidentRequest req, CancellationToken ct = default)
     {
-        var check = CheckPermission("dashboard.view");
+        var check = CheckPermission("safety.write");
         if (check is not null) return check;
 
         if (string.IsNullOrWhiteSpace(req.Authority))
@@ -118,7 +118,7 @@ public class SafetyAdminController : AdminBaseController
     [HttpGet("metrics")]
     public async Task<IActionResult> GetMetrics(CancellationToken ct = default)
     {
-        var check = CheckPermission("dashboard.view");
+        var check = CheckPermission("safety.view");
         if (check is not null) return check;
 
         return Ok(await Mediator.Send(new GetSafetyMetricsQuery(Market), ct));

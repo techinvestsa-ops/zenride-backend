@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Domain.Enums;
 using MediatR;
@@ -43,10 +44,13 @@ public class ReassignJobHandler(IApplicationDbContext db, IAuditService audit,
         }
         else
         {
-            var newDriver = await db.DriverProfiles.AnyAsync(d => d.Id == cmd.DriverId, ct);
-            if (!newDriver) return new(false, "DRIVER_NOT_FOUND");
+            // Trips hold the user id: with the profile id the driver's app would never show the job.
+            var newDriver = await db.DriverProfiles
+                .Where(d => d.Id == cmd.DriverId || d.UserId == cmd.DriverId)
+                .Select(d => d.UserId).FirstOrDefaultAsync(ct);
+            if (newDriver is null) return new(false, "DRIVER_NOT_FOUND");
 
-            trip.DriverId   = cmd.DriverId;
+            trip.DriverId   = newDriver;
             trip.JobState   = JobState.Accepted;
             trip.AssignedAt = DateTime.UtcNow;
         }
@@ -67,7 +71,7 @@ public class ReassignJobHandler(IApplicationDbContext db, IAuditService audit,
         // Notify new driver (if assigned)
         if (cmd.DriverId is not null)
         {
-            await realtime.PublishToDriverAsync(cmd.DriverId, "job.offered",
+            await realtime.PublishToDriverAsync(trip.DriverId!, "job.offered",
                 new { job_id = trip.Id }, ct);
         }
 
@@ -75,6 +79,42 @@ public class ReassignJobHandler(IApplicationDbContext db, IAuditService audit,
         await realtime.PublishToUserAsync(trip.RiderId, "ride.status_changed",
             new { ride_id = trip.Id, status = "searching" }, ct);
 
+        return new(true, null);
+    }
+}
+
+// ── POST /admin/ops/jobs/{id}/message ────────────────────────────────────────
+// A short message from staff to the driver on a live job.
+
+public record MessageDriverCommand(string JobId, string Message,
+    string StaffId, string StaffName, string Market) : IRequest<OpsCommandResult>;
+
+public class MessageDriverHandler(IApplicationDbContext db, IAuditService audit, IPushService push)
+    : IRequestHandler<MessageDriverCommand, OpsCommandResult>
+{
+    public async Task<OpsCommandResult> Handle(MessageDriverCommand cmd, CancellationToken ct)
+    {
+        var driverId = await db.Trips.Where(t => t.Id == cmd.JobId).Select(t => t.DriverId).FirstOrDefaultAsync(ct);
+        if (driverId is null) return new(false, "NO_DRIVER_ON_THIS_TRIP");
+
+        // A trip can hold the driver's profile id or their user id.
+        var userId = await db.DriverProfiles.Where(d => d.Id == driverId || d.UserId == driverId)
+            .Select(d => d.UserId).FirstOrDefaultAsync(ct);
+        if (userId is null) return new(false, "DRIVER_NOT_FOUND");
+
+        // Kept in the app's notifications too, for a phone that is offline right now.
+        db.Notifications.Add(new Domain.Entities.Notification
+        {
+            UserId = userId, Type = "staff_message", Title = "ZenRide", Body = cmd.Message, Group = NotificationGroup.Trip
+        });
+        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.BroadcastSend,
+            "Trip", cmd.JobId, cmd.Message, market: cmd.Market, ct: ct);
+        await db.SaveChangesAsync(ct);
+
+        var tokens = await db.UserDevices.Where(d => d.UserId == userId && d.FcmToken != null)
+            .Select(d => d.FcmToken!).Distinct().ToListAsync(ct);
+        if (tokens.Count > 0)
+            await push.SendBatchAsync(tokens, "ZenRide", cmd.Message, "staff_message", ct: ct);
         return new(true, null);
     }
 }

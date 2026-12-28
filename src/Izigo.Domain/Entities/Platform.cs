@@ -113,10 +113,20 @@ public class SosIncident : BaseEntity
     public string? AcknowledgedByStaffId { get; set; }
     public DateTime? AcknowledgedAt { get; set; }
     public string? Outcome { get; set; }  // resolved | false_alarm | escalated
+    /// <summary>Why it was raised, written by the app or the trip check. Staff never overwrite it.</summary>
     public string? Notes { get; set; }
     public string? AuthorityName { get; set; }
     public string? AuthorityReference { get; set; }
     public string Market { get; set; } = string.Empty;
+}
+
+/// <summary>What staff wrote while handling an alert. Kept in order, never edited.</summary>
+public class SosNote : BaseEntity
+{
+    public SosNote() => Id = EntityId.ForSosNote();
+    public string IncidentId { get; set; } = string.Empty;
+    public string StaffId { get; set; } = string.Empty;
+    public string Text { get; set; } = string.Empty;
 }
 
 public class Coupon : BaseEntity

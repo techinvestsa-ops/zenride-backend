@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -22,6 +23,24 @@ internal static class AdminTripDrivers
             .ToListAsync(ct);
 
         return users.ToDictionary(u => u.Id, u => $"{u.FirstName} {u.LastName}".Trim());
+    }
+
+    /// <summary>The driver's account and plate, by whichever id the trip holds.</summary>
+    internal static async Task<Dictionary<string, (string ProfileId, string? Plate)>> LoadCarsAsync(
+        IApplicationDbContext db, IEnumerable<string?> driverIds, CancellationToken ct)
+    {
+        var ids = driverIds.Where(id => id != null).Select(id => id!).Distinct().ToList();
+        if (ids.Count == 0) return [];
+        var profiles = await db.DriverProfiles.Where(d => ids.Contains(d.UserId) || ids.Contains(d.Id))
+            .Select(d => new { d.Id, d.UserId }).ToListAsync(ct);
+        var owners = profiles.SelectMany(p => new[] { p.Id, p.UserId }).ToList();
+        var plates = (await db.Vehicles.Where(v => owners.Contains(v.DriverId) && v.IsActive)
+                .Select(v => new { v.DriverId, v.Plate }).ToListAsync(ct))
+            .GroupBy(v => v.DriverId).ToDictionary(g => g.Key, g => g.First().Plate);
+        var map = new Dictionary<string, (string, string?)>();
+        foreach (var p in profiles)
+            map[p.Id] = map[p.UserId] = (p.Id, plates.GetValueOrDefault(p.UserId) ?? plates.GetValueOrDefault(p.Id));
+        return map;
     }
 
     internal static async Task<Dictionary<string, string>> LastOfferedDriverAsync(

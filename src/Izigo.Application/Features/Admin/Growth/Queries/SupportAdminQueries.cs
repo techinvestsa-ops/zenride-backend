@@ -13,7 +13,7 @@ namespace Izigo.Application.Features.Admin.Growth.Queries;
 
 public record TicketRowDto(string Id, string Reference, string UserRole, string Category,
     string Status, string Priority, string? AssignedStaffId, double? SlaMinutesLeft,
-    DateTime CreatedAt, string Market, string Description = "");
+    DateTime CreatedAt, string Market, string Description = "", string? UserName = null);
 
 public record GetAdminTicketsQuery(string Market, string? Status, string? Category,
     string? Priority, string? Assignee, string? Audience, bool? PastSla,
@@ -62,9 +62,14 @@ public class GetAdminTicketsHandler(IApplicationDbContext db)
             .Select(t => new
             {
                 t.Id, t.Reference, t.UserRole, t.Category, t.Status, t.Priority,
-                t.AssignedStaffId, t.SlaDeadline, t.CreatedAt, t.Market, t.Description
+                t.AssignedStaffId, t.SlaDeadline, t.CreatedAt, t.Market, t.Description, t.UserId
             })
             .ToListAsync(ct);
+
+        var userIds = tickets.Select(t => t.UserId).Distinct().ToList();
+        var names   = await db.Users.Where(u => userIds.Contains(u.Id))
+            .Select(u => new { u.Id, u.FirstName, u.LastName })
+            .ToDictionaryAsync(u => u.Id, u => $"{u.FirstName} {u.LastName}".Trim(), ct);
 
         var rows = tickets.Select(t =>
         {
@@ -75,7 +80,7 @@ public class GetAdminTicketsHandler(IApplicationDbContext db)
                 t.Id, t.Reference, t.UserRole, t.Category,
                 t.Status.ToString().ToLower(), t.Priority.ToString().ToLower(),
                 t.AssignedStaffId, slaMinutesLeft is not null ? Math.Round(slaMinutesLeft.Value, 1) : null,
-                t.CreatedAt, t.Market, t.Description);
+                t.CreatedAt, t.Market, t.Description, names.GetValueOrDefault(t.UserId));
         }).ToArray();
 
         var facets = new Dictionary<string, Dictionary<string, int>>
@@ -130,7 +135,7 @@ public class GetAdminTicketDetailHandler(IApplicationDbContext db)
         var row = new TicketRowDto(
             ticket.Id, ticket.Reference, ticket.UserRole, ticket.Category,
             ticket.Status.ToString().ToLower(), ticket.Priority.ToString().ToLower(),
-            ticket.AssignedStaffId, slaMinutesLeft, ticket.CreatedAt, ticket.Market);
+            ticket.AssignedStaffId, slaMinutesLeft, ticket.CreatedAt, ticket.Market, ticket.Description);
 
         var messages = await db.SupportTicketMessages
             .Where(m => m.TicketId == req.TicketId)
