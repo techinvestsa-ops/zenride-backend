@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Options;
+using Izigo.Application.Common.Settings;
 using System.Text.Json;
 using Izigo.Application.Features.Promotions.Helpers;
 using Izigo.Application.Common.Interfaces;
@@ -180,15 +182,17 @@ public class GetCouponPerformanceHandler(IApplicationDbContext db)
 
 public record GetAdminReferralsQuery(string Market, int Page, int PerPage) : IRequest<object>;
 
-public class GetAdminReferralsHandler(IApplicationDbContext db)
+public class GetAdminReferralsHandler(IApplicationDbContext db, IOptions<AppSettings> settings)
     : IRequestHandler<GetAdminReferralsQuery, object>
 {
     public async Task<object> Handle(GetAdminReferralsQuery req, CancellationToken ct)
     {
-        var qualificationTrips = (await ReferralRules.ReadAsync(db, new(), ct)).Trips;
+        var rules = await ReferralRules.ReadAsync(db, settings.Value, ct, req.Market);
+        var qualificationTrips = rules.Trips;
 
         var referredUsers = await db.Users
             .Where(u => u.ReferredByUserId != null)
+            .OrderByDescending(u => u.CreatedAt)
             .Select(u => new { u.Id, u.FirstName, u.LastName, u.ReferredByUserId,
                                u.CreatedAt, u.Status })
             .ToListAsync(ct);
@@ -196,6 +200,12 @@ public class GetAdminReferralsHandler(IApplicationDbContext db)
         var referrerIds   = referredUsers.Select(u => u.ReferredByUserId!).Distinct().ToList();
         var referredIds   = referredUsers.Select(u => u.Id).ToList();
         var allUserIds    = referrerIds.Concat(referredIds).Distinct().ToList();
+
+        var names = await db.Users
+            .Where(u => allUserIds.Contains(u.Id))
+            .Select(u => new { u.Id, u.FirstName, u.LastName })
+            .ToDictionaryAsync(u => u.Id, u => $"{u.FirstName} {u.LastName}".Trim(), ct);
+        List<string> NamesOf(IEnumerable<string> ids) => ids.Distinct().Select(id => names.GetValueOrDefault(id, id)).ToList();
 
         // Trip counts per referred user to determine qualification
         var tripCounts = await db.Trips
@@ -207,7 +217,7 @@ public class GetAdminReferralsHandler(IApplicationDbContext db)
         // Referral bonus payouts (wallet bonuses whose title references referral)
         var payoutsTotal = await db.WalletTransactions
             .Where(wt => wt.Type == WalletTransactionType.Bonus &&
-                         wt.Title.Contains("referral"))
+                         (wt.Title == "Referral bonus" || wt.Title == "Referral reward"))
             .SumAsync(wt => (long?)wt.Amount, ct) ?? 0L;
 
         // Suspicious clusters: same device or same IP across referrer+referred pairs
@@ -223,6 +233,7 @@ public class GetAdminReferralsHandler(IApplicationDbContext db)
             {
                 device_id  = g.Key,
                 user_count = g.Select(d => d.UserId).Distinct().Count(),
+                names      = NamesOf(g.Select(d => d.UserId)),
                 user_ids   = g.Select(d => d.UserId).Distinct().ToList()
             })
             .Cast<object>().ToList();
@@ -235,6 +246,7 @@ public class GetAdminReferralsHandler(IApplicationDbContext db)
             {
                 ip         = g.Key,
                 user_count = g.Select(d => d.UserId).Distinct().Count(),
+                names      = NamesOf(g.Select(d => d.UserId)),
                 user_ids   = g.Select(d => d.UserId).Distinct().ToList()
             })
             .Cast<object>().ToList();
@@ -250,6 +262,7 @@ public class GetAdminReferralsHandler(IApplicationDbContext db)
                 referred_user_id   = u.Id,
                 referred_user_name = $"{u.FirstName} {u.LastName}".Trim(),
                 referrer_user_id   = u.ReferredByUserId,
+                referrer_name      = names.GetValueOrDefault(u.ReferredByUserId!),
                 signed_up_at       = u.CreatedAt,
                 status             = u.Status.ToString().ToLower(),
                 trips_completed    = tripCounts.TryGetValue(u.Id, out var tc) ? tc : 0,
@@ -263,6 +276,14 @@ public class GetAdminReferralsHandler(IApplicationDbContext db)
             data = new
             {
                 referrals             = rows,
+                rules                 = new
+                {
+                    enabled             = rules.Enabled,
+                    reward_referrer     = rules.Referrer,
+                    reward_referred     = rules.Referred,
+                    qualification_trips = rules.Trips,
+                    cap                 = rules.Cap
+                },
                 signups               = total,
                 qualified_count       = referredUsers.Count(u => tripCounts.TryGetValue(u.Id, out var tc) && tc >= qualificationTrips),
                 total_payouts_amount  = payoutsTotal,
@@ -278,7 +299,8 @@ public class GetAdminReferralsHandler(IApplicationDbContext db)
 
 public record IncentiveRowDto(string Id, string Title, string Audience, bool IsActive,
     long Reward, string Currency, long? BudgetCap, long BudgetUsed,
-    DateTime? StartsAt, DateTime? EndsAt, string Market);
+    DateTime? StartsAt, DateTime? EndsAt, string Market,
+    string Status, int? Trips, int DriversPaid);
 
 public record GetAdminIncentivesQuery(string Market, string? Status, int Page, int PerPage)
     : IRequest<object>;
@@ -290,8 +312,12 @@ public class GetAdminIncentivesHandler(IApplicationDbContext db)
     {
         var query = db.Incentives.Where(i => i.Market == req.Market).AsQueryable();
 
-        if (req.Status == "active")   query = query.Where(i => i.IsActive);
-        if (req.Status == "inactive") query = query.Where(i => !i.IsActive);
+        var now = DateTime.UtcNow;
+        if (req.Status == "active")
+            query = query.Where(i => i.IsActive && (i.StartsAt == null || i.StartsAt <= now) && (i.EndsAt == null || i.EndsAt >= now));
+        if (req.Status == "scheduled") query = query.Where(i => i.IsActive && i.StartsAt > now);
+        if (req.Status == "ended")     query = query.Where(i => !i.IsActive || i.EndsAt < now);
+        if (req.Status == "inactive")  query = query.Where(i => !i.IsActive);
 
         var perPage  = Math.Max(1, Math.Min(100, req.PerPage));
         var total    = await query.CountAsync(ct);
@@ -305,7 +331,11 @@ public class GetAdminIncentivesHandler(IApplicationDbContext db)
         var rows = incentives.Select(i => new IncentiveRowDto(
             i.Id, i.Title, i.Audience, i.IsActive,
             i.Reward, i.Currency, i.BudgetCap, i.BudgetUsed,
-            i.StartsAt, i.EndsAt, i.Market)).ToArray();
+            i.StartsAt, i.EndsAt, i.Market,
+            !i.IsActive ? "stopped" : i.EndsAt < now ? "ended" : i.StartsAt > now ? "scheduled"
+                : !IncentiveProgress.HasBudget(i) ? "used_up" : "active",
+            IncentiveProgress.Target(i.ConditionJson),
+            i.Reward > 0 ? (int)(i.BudgetUsed / i.Reward) : 0)).ToArray();
 
         var facets = new Dictionary<string, Dictionary<string, int>>
         {

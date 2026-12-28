@@ -52,8 +52,6 @@ public record DriverJobRowDto(string Id, string Code, string Vertical,
 
 public record DriverRatingDto(int Stars, string? TripCode, DateTime RatedAt);
 
-public record ExportDriversResult(string JobId, string StatusUrl);
-
 // ── GET /admin/drivers ────────────────────────────────────────────────────────
 // Filters: kyc_status, online, vertical, vehicle_type, zone, suspended, has_cash_owed,
 // docs_expiring_within_days
@@ -61,7 +59,7 @@ public record ExportDriversResult(string JobId, string StatusUrl);
 public record GetAdminDriversQuery(
     string Market, string? KycStatus, bool? Online, string? Vertical,
     string? VehicleType, string? Zone, bool? Suspended, bool? HasCashOwed,
-    int? DocsExpiringWithinDays, string? Q, int Page, int PerPage) : IRequest<object>;
+    int? DocsExpiringWithinDays, string? Q, int Page, int PerPage, int MaxPerPage = 100) : IRequest<object>;
 
 public class GetAdminDriversHandler(IApplicationDbContext db)
     : IRequestHandler<GetAdminDriversQuery, object>
@@ -82,13 +80,17 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
             profileQuery = profileQuery.Where(d => d.User.Status == UserStatus.Suspended);
 
         if (!string.IsNullOrWhiteSpace(req.KycStatus) &&
-            Enum.TryParse<KycStatus>(req.KycStatus, true, out var kycStatus))
+            Enum.TryParse<KycStatus>(req.KycStatus.Replace("_", ""), true, out var kycStatus))
             profileQuery = profileQuery.Where(d => d.KycStatus == kycStatus);
 
         if (!string.IsNullOrWhiteSpace(req.Q))
-            profileQuery = profileQuery.Where(d =>
-                d.User.FirstName.Contains(req.Q) || d.User.LastName.Contains(req.Q) ||
-                d.User.Phone.Contains(req.Q));
+        {
+            var q     = req.Q.Trim();
+            var phone = q.Replace(" ", "");
+            var withPlate = db.Vehicles.Where(v => v.Plate.Contains(q)).Select(v => v.DriverId);
+            profileQuery = profileQuery.Where(d => d.Id == q || d.UserId == q || (d.User.FirstName + " " + d.User.LastName).Contains(q) ||
+                d.User.Phone.Contains(phone) || withPlate.Contains(d.Id) || withPlate.Contains(d.UserId));
+        }
 
         // Newest first, so drivers who just signed up are on the first page.
         var profiles = await profileQuery
@@ -178,7 +180,7 @@ public class GetAdminDriversHandler(IApplicationDbContext db)
                 .ToDictionary(g => g.Key.ToLower(), g => g.Count())
         };
 
-        var perPage  = Math.Max(1, Math.Min(100, req.PerPage));
+        var perPage  = Math.Clamp(req.PerPage, 1, req.MaxPerPage);
         var total    = profiles.Count;
         var lastPage = (int)Math.Ceiling((double)total / perPage);
         var paged    = profiles.Skip((req.Page - 1) * perPage).Take(perPage).ToList();
@@ -373,20 +375,14 @@ public class GetDriverRatingsHandler(IApplicationDbContext db)
 
 // ── GET /admin/drivers/export ─────────────────────────────────────────────────
 
-public record ExportDriversQuery(string StaffId, string Market) : IRequest<ExportDriversResult>;
+public record ExportDriversQuery(GetAdminDriversQuery Filter) : IRequest<byte[]>;
 
-public class ExportDriversHandler(IApplicationDbContext db, IJobDispatcher jobDispatcher)
-    : IRequestHandler<ExportDriversQuery, ExportDriversResult>
+public class ExportDriversHandler(IMediator mediator) : IRequestHandler<ExportDriversQuery, byte[]>
 {
-    public async Task<ExportDriversResult> Handle(ExportDriversQuery req, CancellationToken ct)
-    {
-        var job = new Domain.Entities.BackgroundJob
-        {
-            Type = "export", Status = "queued", InitiatedByStaffId = req.StaffId
-        };
-        db.BackgroundJobs.Add(job);
-        await db.SaveChangesAsync(ct);
-        jobDispatcher.Enqueue(job.Id, job.Type);
-        return new(job.Id, $"/api/v1/admin/jobs/{job.Id}");
-    }
+    public async Task<byte[]> Handle(ExportDriversQuery req, CancellationToken ct) =>
+        Csv.FromList(await mediator.Send(req.Filter with { Page = 1, PerPage = Csv.MaxRows, MaxPerPage = Csv.MaxRows }, ct),
+            ("Driver", "name"), ("Phone", "phone_masked"), ("Approval", "kyc_status"), ("Account", "status"), ("Online", "is_online"),
+            ("Vehicle", "vehicle"), ("Plate", "plate"), ("Type", "vehicle_type"), ("Services", "verticals"), ("Zone", "zone"),
+            ("Trips", "total_trips"), ("Earned", "lifetime_earnings"), ("Wallet", "wallet_balance"), ("Cash owed", "cash_owed"),
+            ("Currency", "currency"), ("Rating", "rating"), ("Joined (UTC)", "joined_at"));
 }

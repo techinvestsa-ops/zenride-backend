@@ -89,15 +89,14 @@ public class DriversAdminController : AdminBaseController
         return Ok(result);
     }
 
-    /// <summary>Exports driver data as CSV with the same filters. Returns 202 + job_id.</summary>
+    /// <summary>The drivers list with its filters, as a CSV file.</summary>
     [HttpGet("export")]
-    public async Task<IActionResult> ExportDrivers(CancellationToken ct = default)
+    public async Task<IActionResult> ExportDrivers([FromQuery] string? kyc_status, [FromQuery] string? q, CancellationToken ct = default)
     {
         var check = CheckPermission("drivers.view");
         if (check is not null) return check;
-
-        var result = await Mediator.Send(new ExportDriversQuery(StaffId, Market), ct);
-        return Accepted(new { success = true, data = new { job_id = result.JobId, status_url = result.StatusUrl } });
+        return await FileAsync(await Mediator.Send(new ExportDriversQuery(new GetAdminDriversQuery(
+            Market, kyc_status, null, null, null, null, null, null, null, q, 1, 1)), ct), "drivers", ct);
     }
 
     // ── A08 Writes ────────────────────────────────────────────────────────────

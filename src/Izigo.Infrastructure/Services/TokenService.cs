@@ -40,7 +40,7 @@ public class TokenService(IConfiguration config) : ITokenService
     public string? ValidateRefreshToken(string token) => token; // validation is via DB lookup
 
     // Admin tokens
-    public string GenerateAdminAccessToken(Staff staff)
+    public string GenerateAdminAccessToken(Staff staff, string sessionToken)
     {
         var claims = new List<Claim>
         {
@@ -49,7 +49,9 @@ public class TokenService(IConfiguration config) : ITokenService
             new("role", staff.RoleKey),
             new("email", staff.Email),
             new("markets", string.Join(",", staff.Markets)),
-            new("is_staff", "true")
+            new("is_staff", "true"),
+            // Which session this is, so signing out ends this one and "sign out elsewhere" spares it.
+            new("session_token", sessionToken)
         };
 
         return CreateToken(claims, _adminAudience, TimeSpan.FromMinutes(_adminAccessExpiry));

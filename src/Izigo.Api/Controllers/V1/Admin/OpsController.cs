@@ -146,7 +146,7 @@ public class OpsController : AdminBaseController
         if (!result.Success)
             return NotFound(new { success = false, error = new { code = result.ErrorCode } });
 
-        return Ok(new { success = true });
+        return Ok(new { success = true, data = result.Data });
     }
 
     // ── A24 Map & Geo (served from /ops prefix) ───────────────────────────────

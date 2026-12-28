@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Driver.Helpers;
 using Izigo.Domain.Enums;
@@ -67,6 +68,40 @@ file static class StepHelper
     }
 }
 
+// ── Papers ────────────────────────────────────────────────────────────────────
+// Approving a step approves the papers sent with it. Without this they stay "submitted"
+// for ever, and nobody is told when an approved driver's papers run out.
+
+internal static class DriverPapers
+{
+    private static DocumentType[] For(string? step) => step switch
+    {
+        null        => Enum.GetValues<DocumentType>(),
+        "identity"  => [DocumentType.GovernmentId],
+        "license"   => [DocumentType.DriversLicense],
+        "vehicle"   => [DocumentType.VehicleRegistration, DocumentType.VehiclePhoto],
+        "insurance" => [DocumentType.Insurance],
+        "guarantor" => [DocumentType.GuarantorId],
+        "selfie"    => [DocumentType.Selfie],
+        _           => []
+    };
+
+    public static async Task ApproveAsync(IApplicationDbContext db, string[] ownerIds, string? step, string staffId, CancellationToken ct)
+    {
+        var types = For(step?.ToLowerInvariant());
+        if (types.Length == 0) return;
+        var docs = await db.DriverDocuments
+            .Where(d => ownerIds.Contains(d.DriverId) && types.Contains(d.Type) && d.Status == OnboardingStepStatus.Submitted)
+            .ToListAsync(ct);
+        foreach (var d in docs)
+        {
+            d.Status            = OnboardingStepStatus.Approved;
+            d.ReviewedByStaffId = staffId;
+            d.ReviewedAt        = DateTime.UtcNow;
+        }
+    }
+}
+
 // ── Review claims ─────────────────────────────────────────────────────────────
 // One reviewer works an application at a time. A claim is refreshed by every action
 // and lapses after ClaimTtl without one, so an abandoned review does not lock it.
@@ -119,6 +154,7 @@ public class ApproveKycStepHandler(IApplicationDbContext db, IAuditService audit
         KycClaim.Take(onboarding, cmd.StaffId, now);
 
         StepHelper.SetStepStatus(onboarding, cmd.Step, OnboardingStepStatus.Approved);
+        await DriverPapers.ApproveAsync(db, KycDriverLookup.OwnerIds(driver, cmd.DriverId), cmd.Step, cmd.StaffId, ct);
 
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.KycStepApprove,
             "DriverOnboarding", cmd.DriverId, reason: $"Step {cmd.Step} approved",
@@ -214,6 +250,8 @@ public class ApproveKycApplicationHandler(IApplicationDbContext db, IAuditServic
 
         if (driver.VerticalsAllowed.Count == 0)
             driver.VerticalsAllowed = [Vertical.Ride, Vertical.CoRide, Vertical.Package];
+
+        await DriverPapers.ApproveAsync(db, ownerIds, step: null, cmd.StaffId, ct);
 
         var vehicles = await db.Vehicles
             .Where(v => ownerIds.Contains(v.DriverId))
@@ -359,7 +397,7 @@ public class ReleaseKycReviewerHandler(IApplicationDbContext db, IRealtimeServic
 public record ReviewDocumentCommand(string DocId, string Decision, string? Reason,
     DateTime? ExpiresAt, string StaffId, string StaffName) : IRequest<KycCommandResult>;
 
-public class ReviewDocumentHandler(IApplicationDbContext db, IAuditService audit)
+public class ReviewDocumentHandler(IApplicationDbContext db, IAuditService audit, IPushService push)
     : IRequestHandler<ReviewDocumentCommand, KycCommandResult>
 {
     public async Task<KycCommandResult> Handle(ReviewDocumentCommand cmd, CancellationToken ct)
@@ -367,18 +405,30 @@ public class ReviewDocumentHandler(IApplicationDbContext db, IAuditService audit
         var doc = await db.DriverDocuments.FirstOrDefaultAsync(d => d.Id == cmd.DocId, ct);
         if (doc is null) return new(false, "DOCUMENT_NOT_FOUND");
 
+        var approve = cmd.Decision == "approve";
+        if (!approve && cmd.Decision != "reject") return new(false, "INVALID_DECISION");
+        // The driver reads the reason in their app.
+        if (!approve && string.IsNullOrWhiteSpace(cmd.Reason)) return new(false, "REASON_REQUIRED");
+        // A paper that has already run out cannot be approved as it is.
+        var expiry = cmd.ExpiresAt ?? doc.ExpiresAt;
+        if (approve && expiry <= DateTime.UtcNow) return new(false, "EXPIRY_IN_PAST");
+
         var before = new { doc.Status, doc.ExpiresAt };
 
-        doc.Status           = cmd.Decision.ToLower() == "approve"
-            ? OnboardingStepStatus.Approved : OnboardingStepStatus.Rejected;
-        doc.RejectionReason  = cmd.Decision.ToLower() == "reject" ? cmd.Reason : null;
+        doc.Status           = approve ? OnboardingStepStatus.Approved : OnboardingStepStatus.Rejected;
+        doc.RejectionReason  = approve ? null : cmd.Reason;
         doc.ReviewedByStaffId = cmd.StaffId;
         doc.ReviewedAt       = DateTime.UtcNow;
 
-        if (cmd.Decision.ToLower() == "approve" && cmd.ExpiresAt.HasValue)
-            doc.ExpiresAt = cmd.ExpiresAt;
+        if (approve) doc.ExpiresAt = expiry;
 
-        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.DocumentAccess,
+        var driver = await KycDriverLookup.FindDriverAsync(db, doc.DriverId, ct);
+        await Notices.SendAsync(db, push, driver?.UserId ?? doc.DriverId,
+            approve ? "Document approved" : "Document needs attention",
+            approve ? "The new document you sent is approved." : cmd.Reason!,
+            "kyc.document_reviewed", doc.Id, null, NotificationGroup.System, ct);
+
+        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.DocumentReview,
             "DriverDocument", cmd.DocId, cmd.Reason,
             before, new { Status = doc.Status.ToString(), doc.ExpiresAt }, ct: ct);
         await db.SaveChangesAsync(ct);

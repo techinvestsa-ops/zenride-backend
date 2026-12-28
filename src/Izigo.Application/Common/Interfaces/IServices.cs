@@ -8,7 +8,7 @@ public interface ITokenService
     string GenerateRefreshToken();
     string? ValidateRefreshToken(string token);
 
-    string GenerateAdminAccessToken(Staff staff);
+    string GenerateAdminAccessToken(Staff staff, string sessionToken);
     string GenerateAdminRefreshToken();
     string? ValidateAdminRefreshToken(string token);
 }

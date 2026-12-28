@@ -93,12 +93,13 @@ public class UpdateDriverVerticalsHandler(IApplicationDbContext db, IAuditServic
         var driver = await db.DriverProfiles.FirstOrDefaultAsync(d => d.Id == cmd.DriverId, ct);
         if (driver is null) return new(false, "DRIVER_NOT_FOUND");
 
+        if (cmd.Verticals is not { Count: > 0 }) return new(false, "VERTICAL_REQUIRED");
         var newVerticals = new List<Vertical>();
         foreach (var v in cmd.Verticals)
         {
-            if (!Enum.TryParse<Vertical>(v, true, out var vertical))
+            if (!Enum.TryParse<Vertical>(v.Replace("_", ""), true, out var vertical) || !Enum.IsDefined(vertical))
                 return new(false, "INVALID_VERTICAL");
-            newVerticals.Add(vertical);
+            if (!newVerticals.Contains(vertical)) newVerticals.Add(vertical);
         }
 
         // Validate against vehicle type (bikes cannot serve Package)
@@ -111,7 +112,7 @@ public class UpdateDriverVerticalsHandler(IApplicationDbContext db, IAuditServic
         var before = new { Verticals = driver.VerticalsAllowed };
         driver.VerticalsAllowed = newVerticals;
 
-        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.DriverSuspend,
+        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.DriverEdit,
             "Driver", cmd.DriverId, reason: "Verticals updated",
             before: before, after: new { Verticals = newVerticals }, ct: ct);
         await db.SaveChangesAsync(ct);
@@ -153,7 +154,7 @@ public class UpdateDriverVehicleHandler(IApplicationDbContext db, IAuditService 
 
         if (retrigger) vehicle.PendingReview = true; // re-triggers review
 
-        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.DriverSuspend,
+        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.DriverEdit,
             "Driver", cmd.DriverId, reason: "Vehicle details corrected",
             before: before, after: new { vehicle.Plate, vehicle.Type, PendingReview = retrigger }, ct: ct);
         await db.SaveChangesAsync(ct);
@@ -237,7 +238,7 @@ public class UpdateDriverHandler(IApplicationDbContext db, IAuditService audit)
             driver.Onboarding.IdentityStatus = OnboardingStepStatus.Submitted; // re-opens for review
         }
 
-        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.DriverSuspend,
+        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.DriverEdit,
             "Driver", cmd.DriverId, reason: "Admin edited driver profile",
             before: before, after: new { cmd.FirstName, cmd.LastName, cmd.Email, IdentityReopened = nameChanged }, ct: ct);
         await db.SaveChangesAsync(ct);

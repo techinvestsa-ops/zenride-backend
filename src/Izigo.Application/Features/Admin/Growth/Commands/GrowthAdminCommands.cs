@@ -125,8 +125,16 @@ public record UpdateReferralConfigCommand(
 public class UpdateReferralConfigHandler(IApplicationDbContext db, IAuditService audit)
     : IRequestHandler<UpdateReferralConfigCommand, GrowthResult>
 {
+    public const long MaxReward = 1_000_000;
+
     public async Task<GrowthResult> Handle(UpdateReferralConfigCommand cmd, CancellationToken ct)
     {
+        // A reward too many digits long would be paid at once to everyone who enters a code.
+        if (cmd.RewardReferrer is < 0 or > MaxReward || cmd.RewardReferred is < 0 or > MaxReward)
+            return new(false, "INVALID_REWARD");
+        if (cmd.QualificationTrips is < 1 or > 100) return new(false, "INVALID_TRIPS");
+        if (cmd.Cap is < 0) return new(false, "INVALID_CAP");
+
         var config = await db.PlatformConfigs.FirstOrDefaultAsync(c => c.Market == cmd.Market, ct);
         if (config is null) return new(false, "CONFIG_NOT_FOUND");
 
@@ -167,6 +175,9 @@ public class CreateIncentiveHandler(IApplicationDbContext db, IAuditService audi
         if (cmd.Audience == "driver" && IncentiveProgress.Target(JsonSerializer.Serialize(cmd.Condition)) is null)
             return new(false, "TRIPS_CONDITION_REQUIRED");
         if (cmd.Reward <= 0) return new(false, "REWARD_REQUIRED");
+        if (cmd.StartsAt is { } from && cmd.EndsAt is { } to && to <= from) return new(false, "END_BEFORE_START");
+        if (cmd.EndsAt is { } end && end <= DateTime.UtcNow) return new(false, "END_IN_PAST");
+        if (cmd.BudgetCap is > 0 and var cap && cap < cmd.Reward) return new(false, "BUDGET_BELOW_REWARD");
 
         var incentive = new Incentive
         {
@@ -186,6 +197,29 @@ public class CreateIncentiveHandler(IApplicationDbContext db, IAuditService audi
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.IncentiveChange,
             "Incentive", incentive.Id, reason: "Created",
             after: new { incentive.Title, incentive.Audience, incentive.Reward }, ct: ct);
+        await db.SaveChangesAsync(ct);
+        return new(true, null, new { id = incentive.Id });
+    }
+}
+
+// ── POST /admin/incentives/{id}/stop ──────────────────────────────────────────
+// No more drivers are paid from now on. What was already paid stays paid.
+
+public record StopIncentiveCommand(string Id, string Market, string StaffId, string StaffName) : IRequest<GrowthResult>;
+
+public class StopIncentiveHandler(IApplicationDbContext db, IAuditService audit)
+    : IRequestHandler<StopIncentiveCommand, GrowthResult>
+{
+    public async Task<GrowthResult> Handle(StopIncentiveCommand cmd, CancellationToken ct)
+    {
+        var incentive = await db.Incentives.FirstOrDefaultAsync(i => i.Id == cmd.Id && i.Market == cmd.Market, ct);
+        if (incentive is null) return new(false, "INCENTIVE_NOT_FOUND");
+        if (!incentive.IsActive) return new(false, "ALREADY_STOPPED");
+
+        incentive.IsActive = false;
+        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.IncentiveChange,
+            "Incentive", incentive.Id, reason: "Stopped",
+            before: new { IsActive = true }, after: new { IsActive = false }, market: cmd.Market, ct: ct);
         await db.SaveChangesAsync(ct);
         return new(true, null, new { id = incentive.Id });
     }

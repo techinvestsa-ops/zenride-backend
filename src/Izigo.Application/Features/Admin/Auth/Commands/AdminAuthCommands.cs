@@ -23,13 +23,11 @@ file static class AdminAuthHelpers
         return Convert.ToHexString(hash).ToLower();
     }
 
-    public static StaffDto ToDto(Staff staff)
+    public static StaffDto ToDto(Staff staff, string[] perms)
     {
         var role = AdminRoles.Roles.TryGetValue(staff.RoleKey, out var r)
             ? new StaffRoleDto(r.Key, r.Label, r.Rank)
             : new StaffRoleDto(staff.RoleKey, staff.RoleKey, 0);
-
-        var perms = AdminRoles.GetEffectivePermissions(staff);
 
         return new StaffDto(
             staff.Id, staff.Name, staff.Email, staff.Phone,
@@ -41,20 +39,21 @@ file static class AdminAuthHelpers
             staff.Status.ToString().ToLower());
     }
 
-    public static SessionBundleDto BuildBundle(Staff staff, StaffRefreshToken rt, string accessToken)
+    public static async Task<SessionBundleDto> BuildBundleAsync(
+        IApplicationDbContext db, Staff staff, StaffRefreshToken rt, string accessToken, CancellationToken ct)
         => new(
             AccessToken: accessToken,
             ExpiresIn: 900,
             RefreshToken: rt.Token,
             RefreshExpiresIn: 43200,
-            Staff: ToDto(staff));
+            Staff: ToDto(staff, await AdminRoles.EffectiveAsync(db, staff, ct)));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────
 // LOGIN
 // ─────────────────────────────────────────────────────────────────────────────────
 
-public record AdminLoginCommand(string Email, string Password)
+public record AdminLoginCommand(string Email, string Password, string? Device = null)
     : IRequest<AdminLoginResult>;
 
 /// <summary>Discriminated union result: session bundle OR 2FA challenge.</summary>
@@ -108,9 +107,9 @@ public class AdminLoginHandler(
         }
 
         // No 2FA — issue session directly
-        var accessToken = tokens.GenerateAdminAccessToken(staff);
-        var rawRefresh  = tokens.GenerateAdminRefreshToken();
         var sessionTok  = Guid.CreateVersion7().ToString("N");
+        var accessToken = tokens.GenerateAdminAccessToken(staff, sessionTok);
+        var rawRefresh  = tokens.GenerateAdminRefreshToken();
 
         var rt = new StaffRefreshToken
         {
@@ -119,13 +118,12 @@ public class AdminLoginHandler(
             ExpiresAt           = DateTime.UtcNow.AddHours(authOptions.Value.RefreshExpiryHours),
             AbsoluteCreatedAt   = DateTime.UtcNow,
             SessionToken        = sessionTok,
-            IpAddress           = null,   // set at controller level if needed
-            DeviceInfo          = null
+            DeviceInfo          = cmd.Device
         };
         db.StaffRefreshTokens.Add(rt);
         await db.SaveChangesAsync(ct);
 
-        return new(AdminAuthHelpers.BuildBundle(staff, rt, accessToken), null, null);
+        return new(await AdminAuthHelpers.BuildBundleAsync(db, staff, rt, accessToken, ct), null, null);
     }
 }
 
@@ -133,7 +131,7 @@ public class AdminLoginHandler(
 // VERIFY 2FA
 // ─────────────────────────────────────────────────────────────────────────────────
 
-public record Verify2FaCommand(string ChallengeToken, string Code)
+public record Verify2FaCommand(string ChallengeToken, string Code, string? Device = null)
     : IRequest<Verify2FaResult>;
 
 public record Verify2FaResult(SessionBundleDto? Bundle, string? ErrorCode);
@@ -200,9 +198,9 @@ public class Verify2FaHandler(
         challenge.IsUsed = true;
         staff.LastActiveAt = DateTime.UtcNow;
 
-        var accessToken = tokens.GenerateAdminAccessToken(staff);
-        var rawRefresh  = tokens.GenerateAdminRefreshToken();
         var sessionTok  = Guid.CreateVersion7().ToString("N");
+        var accessToken = tokens.GenerateAdminAccessToken(staff, sessionTok);
+        var rawRefresh  = tokens.GenerateAdminRefreshToken();
 
         var rt = new StaffRefreshToken
         {
@@ -210,12 +208,13 @@ public class Verify2FaHandler(
             Token             = rawRefresh,
             ExpiresAt         = DateTime.UtcNow.AddHours(12),
             AbsoluteCreatedAt = DateTime.UtcNow,
-            SessionToken      = sessionTok
+            SessionToken      = sessionTok,
+            DeviceInfo        = cmd.Device
         };
         db.StaffRefreshTokens.Add(rt);
         await db.SaveChangesAsync(ct);
 
-        return new(AdminAuthHelpers.BuildBundle(staff, rt, accessToken), null);
+        return new(await AdminAuthHelpers.BuildBundleAsync(db, staff, rt, accessToken, ct), null);
     }
 }
 
@@ -239,8 +238,8 @@ public class Enroll2FaHandler(IApplicationDbContext db, IAuditService audit)
         var uri    = Totp.GetUri(secret, staff.Email, "ZenRide Admin");
         var (plain, hashed) = Totp.GenerateRecoveryCodes();
 
-        staff.TwoFaSecret  = secret;
-        staff.TwoFaEnabled = true;
+        // Off until a code from the phone proves it works, or a mistyped key would lock them out.
+        staff.TwoFaSecret = secret;
 
         // Remove any old recovery codes
         var oldCodes = db.TwoFaRecoveryCodes.Where(r => r.StaffId == staff.Id);
@@ -249,10 +248,31 @@ public class Enroll2FaHandler(IApplicationDbContext db, IAuditService audit)
         foreach (var h in hashed)
             db.TwoFaRecoveryCodes.Add(new TwoFaRecoveryCode { StaffId = staff.Id, CodeHash = h });
 
-        await audit.RecordAsync(staff.Id, staff.Name, AuditAction.TwoFaEnroll, "Staff", staff.Id, ct: ct);
         await db.SaveChangesAsync(ct);
 
         return new(new TwoFaEnrollResponseDto(uri, plain), null);
+    }
+}
+
+// POST /admin/auth/2fa/confirm: the first code from the phone switches it on.
+
+public record Confirm2FaCommand(string StaffId, string Code) : IRequest<string?>;
+
+/// <summary>Returns an error code, or null when two-step sign-in is now on.</summary>
+public class Confirm2FaHandler(IApplicationDbContext db, IAuditService audit) : IRequestHandler<Confirm2FaCommand, string?>
+{
+    public async Task<string?> Handle(Confirm2FaCommand cmd, CancellationToken ct)
+    {
+        var staff = await db.Staff.FirstOrDefaultAsync(s => s.Id == cmd.StaffId, ct);
+        if (staff is null) return "NOT_FOUND";
+        if (staff.TwoFaEnabled) return "ALREADY_ENROLLED";
+        if (string.IsNullOrEmpty(staff.TwoFaSecret)) return "NOT_STARTED";
+        if (!Totp.Verify(staff.TwoFaSecret, (cmd.Code ?? "").Trim())) return "INVALID_CODE";
+
+        staff.TwoFaEnabled = true;
+        await audit.RecordAsync(staff.Id, staff.Name, AuditAction.TwoFaEnroll, "Staff", staff.Id, ct: ct);
+        await db.SaveChangesAsync(ct);
+        return null;
     }
 }
 
@@ -300,10 +320,10 @@ public class AdminRefreshHandler(IApplicationDbContext db, ITokenService tokens)
         };
         db.StaffRefreshTokens.Add(newRt);
 
-        var accessToken = tokens.GenerateAdminAccessToken(staff);
+        var accessToken = tokens.GenerateAdminAccessToken(staff, sessionTok);
         await db.SaveChangesAsync(ct);
 
-        return new(AdminAuthHelpers.BuildBundle(staff, newRt, accessToken), null);
+        return new(await AdminAuthHelpers.BuildBundleAsync(db, staff, newRt, accessToken, ct), null);
     }
 }
 
@@ -545,7 +565,7 @@ public class AcceptInviteHandler(
         await db.SaveChangesAsync(ct);
 
         // Check if role requires 2FA (money permissions)
-        var perms     = AdminRoles.GetEffectivePermissions(staff);
+        var perms     = await AdminRoles.EffectiveAsync(db, staff, ct);
         var needsTwoFa = perms.Any(p => AdminRoles.MoneyPermissions.Contains(p));
 
         return new(true, null, needsTwoFa && !staff.TwoFaEnabled);

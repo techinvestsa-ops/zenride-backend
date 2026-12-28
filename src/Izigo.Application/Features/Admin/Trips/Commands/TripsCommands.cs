@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Rides.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Domain.Enums;
 using MediatR;
@@ -213,6 +214,8 @@ public class ReopenTripHandler(IApplicationDbContext db, IAuditService audit)
         var trip = await db.Trips.FirstOrDefaultAsync(t => t.Id == cmd.TripId, ct);
         if (trip is null) return new(false, "TRIP_NOT_FOUND");
         if (trip.JobState == JobState.Disputed) return new(false, "TRIP_ALREADY_DISPUTED");
+        // A trip still under way cannot be disputed: it would vanish from the driver's phone mid-ride.
+        if (!RideProjector.TerminalStates.Contains(trip.JobState)) return new(false, "TRIP_NOT_FINISHED");
 
         var before = new { trip.JobState };
         trip.JobState = JobState.Disputed;

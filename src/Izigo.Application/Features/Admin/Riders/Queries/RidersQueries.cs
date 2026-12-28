@@ -42,7 +42,7 @@ public record RiderDeviceDto(string DeviceId, string? Model, string? OsVersion, 
 public record GetAdminRidersQuery(
     string Market, string? Status, string? Zone,
     int? MinTrips, bool? HasWalletBalance, string? Q,
-    int Page, int PerPage) : IRequest<object>;
+    int Page, int PerPage, int MaxPerPage = 100) : IRequest<object>;
 
 public class GetAdminRidersHandler(IApplicationDbContext db)
     : IRequestHandler<GetAdminRidersQuery, object>
@@ -65,12 +65,16 @@ public class GetAdminRidersHandler(IApplicationDbContext db)
         }
 
         if (!string.IsNullOrWhiteSpace(req.Q))
-            usersQuery = usersQuery.Where(u =>
-                u.FirstName.Contains(req.Q) || u.LastName.Contains(req.Q) ||
-                u.Phone.Contains(req.Q) || (u.Email != null && u.Email.Contains(req.Q)));
+        {
+            var q     = req.Q.Trim();
+            var phone = q.Replace(" ", "");
+            usersQuery = usersQuery.Where(u => u.Id == q || (u.FirstName + " " + u.LastName).Contains(q) ||
+                u.Phone.Contains(phone) || (u.Email != null && u.Email.Contains(q)));
+        }
 
-        var perPage  = Math.Max(1, Math.Min(100, req.PerPage));
+        var perPage  = Math.Clamp(req.PerPage, 1, req.MaxPerPage);
         var allUsers = await usersQuery
+            .OrderByDescending(u => u.CreatedAt)
             .Select(u => new { u.Id, u.FirstName, u.LastName, u.Phone, u.Status,
                                u.Rating, u.IsFlagged, u.CreatedAt })
             .ToListAsync(ct);
@@ -151,6 +155,19 @@ public class GetAdminRidersHandler(IApplicationDbContext db)
 
         return AdminApiResponse.Ok(result, new AdminPagedMeta(req.Page, perPage, total, lastPage, facets));
     }
+}
+
+// ── GET /admin/riders/export ──────────────────────────────────────────────────
+
+public record ExportRidersQuery(GetAdminRidersQuery Filter) : IRequest<byte[]>;
+
+public class ExportRidersHandler(IMediator mediator) : IRequestHandler<ExportRidersQuery, byte[]>
+{
+    public async Task<byte[]> Handle(ExportRidersQuery req, CancellationToken ct) =>
+        Csv.FromList(await mediator.Send(req.Filter with { Page = 1, PerPage = Csv.MaxRows, MaxPerPage = Csv.MaxRows }, ct),
+            ("Rider", "name"), ("Phone", "phone_masked"), ("Status", "status"), ("Flagged", "is_flagged"), ("Trips", "total_trips"),
+            ("Spent", "lifetime_spend"), ("Wallet", "wallet_balance"), ("Currency", "currency"), ("Rating", "rating"),
+            ("Friends invited", "referrals"));
 }
 
 // ── GET /admin/riders/{id} ────────────────────────────────────────────────────

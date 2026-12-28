@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Settings;
 using Microsoft.EntityFrameworkCore;
@@ -14,9 +15,11 @@ public record ReferralRules(bool Enabled, long Referrer, long Referred, int Trip
 {
     public const long DefaultReferred = 10_000;
 
-    public static async Task<ReferralRules> ReadAsync(IApplicationDbContext db, AppSettings settings, CancellationToken ct)
+    public static async Task<ReferralRules> ReadAsync(IApplicationDbContext db, AppSettings settings, CancellationToken ct,
+        string market = MarketMoney.DefaultMarket)
     {
         var config = await db.PlatformConfigs.AsNoTracking()
+            .Where(c => c.Market == market)
             .Select(c => new { c.ReferralEnabled, c.ReferralConfigJson })
             .FirstOrDefaultAsync(ct);
         var rules = new ReferralRules(config?.ReferralEnabled ?? true, settings.ReferralRewardPerInvite, DefaultReferred, 1, null);
@@ -24,7 +27,7 @@ public record ReferralRules(bool Enabled, long Referrer, long Referred, int Trip
         try
         {
             using var doc = JsonDocument.Parse(config.ReferralConfigJson);
-            long? Read(string key) => doc.RootElement.TryGetProperty(key, out var v) && v.TryGetInt64(out var n) ? n : null;
+            long? Read(string key) => doc.RootElement.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : null;
             return rules with
             {
                 Referrer = Math.Max(0, Read("reward_referrer") ?? rules.Referrer),

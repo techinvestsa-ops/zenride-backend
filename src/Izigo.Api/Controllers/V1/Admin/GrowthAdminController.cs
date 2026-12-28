@@ -148,6 +148,20 @@ public class GrowthAdminController : AdminBaseController
         return Ok(new { success = true, data = result.Data });
     }
 
+    /// <summary>Stops a bonus early. Drivers already paid keep the money.</summary>
+    [HttpPost("incentives/{id}/stop")]
+    public async Task<IActionResult> StopIncentive(string id, CancellationToken ct = default)
+    {
+        var check = CheckPermission("pricing.write");
+        if (check is not null) return check;
+
+        var result = await Mediator.Send(new StopIncentiveCommand(id, Market, StaffId, CurrentStaff.Email ?? StaffId), ct);
+        if (result.Success) return Ok(new { success = true, data = result.Data });
+        return result.ErrorCode == "INCENTIVE_NOT_FOUND"
+            ? NotFound(new { success = false, error = new { code = result.ErrorCode } })
+            : Conflict(new { success = false, error = new { code = result.ErrorCode } });
+    }
+
     // ── A16: Support Tickets ──────────────────────────────────────────────────
 
     [HttpGet("support/tickets")]

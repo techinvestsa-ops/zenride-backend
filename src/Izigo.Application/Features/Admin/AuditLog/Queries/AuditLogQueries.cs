@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Domain.Enums;
@@ -44,7 +45,8 @@ public record GetAuditLogQuery(
     DateTime? To,
     string? Q,
     int Page = 1,
-    int PerPage = 25) : IRequest<object>;
+    int PerPage = 25,
+    int MaxPerPage = 100) : IRequest<object>;
 
 public class GetAuditLogHandler(IApplicationDbContext db)
     : IRequestHandler<GetAuditLogQuery, object>
@@ -75,7 +77,7 @@ public class GetAuditLogHandler(IApplicationDbContext db)
         if (!string.IsNullOrWhiteSpace(req.Q))
             query = query.Where(a => a.ActorName.Contains(req.Q) || (a.Reason != null && a.Reason.Contains(req.Q)));
 
-        var perPage  = Math.Max(1, Math.Min(100, req.PerPage));
+        var perPage  = Math.Clamp(req.PerPage, 1, req.MaxPerPage);
         var total    = await query.CountAsync(ct);
         var lastPage = (int)Math.Ceiling((double)total / perPage);
 
@@ -121,25 +123,14 @@ public class GetAuditLogEntryHandler(IApplicationDbContext db)
     }
 }
 
-// ── EXPORT (202) ─────────────────────────────────────────────────────────────────
+// ── EXPORT ───────────────────────────────────────────────────────────────────────
 
-public record ExportAuditLogQuery(string InitiatedByStaffId) : IRequest<ExportAuditLogResult>;
-public record ExportAuditLogResult(string JobId, string StatusUrl);
+public record ExportAuditLogQuery(GetAuditLogQuery Filter) : IRequest<byte[]>;
 
-public class ExportAuditLogHandler(IApplicationDbContext db, IJobDispatcher jobDispatcher)
-    : IRequestHandler<ExportAuditLogQuery, ExportAuditLogResult>
+public class ExportAuditLogHandler(IMediator mediator) : IRequestHandler<ExportAuditLogQuery, byte[]>
 {
-    public async Task<ExportAuditLogResult> Handle(ExportAuditLogQuery req, CancellationToken ct)
-    {
-        var job = new Domain.Entities.BackgroundJob
-        {
-            Type                = "export",
-            Status              = "queued",
-            InitiatedByStaffId  = req.InitiatedByStaffId
-        };
-        db.BackgroundJobs.Add(job);
-        await db.SaveChangesAsync(ct);
-        jobDispatcher.Enqueue(job.Id, job.Type);
-        return new(job.Id, $"/api/v1/admin/jobs/{job.Id}");
-    }
+    public async Task<byte[]> Handle(ExportAuditLogQuery req, CancellationToken ct) =>
+        Csv.FromList(await mediator.Send(req.Filter with { Page = 1, PerPage = Csv.MaxRows, MaxPerPage = Csv.MaxRows }, ct),
+            ("Date (UTC)", "at"), ("Who", "actor.name"), ("Action", "action"), ("On", "target.type"), ("Id", "target.id"),
+            ("Reason", "reason"), ("IP address", "ip_address"));
 }

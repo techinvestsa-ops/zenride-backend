@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Domain.Enums;
@@ -11,7 +12,7 @@ namespace Izigo.Application.Features.Admin.Finance.Queries;
 public record PaymentRowDto(string Id, string UserId, string Purpose, long Amount,
     string Currency, string Method, string Status, string? Gateway,
     string? GatewayReference, string? IdempotencyKey, string? FailureReason,
-    bool IsReconciled, string Market, DateTime CreatedAt);
+    bool IsReconciled, string Market, DateTime CreatedAt, string? UserName = null);
 
 public record WebhookEventDto(string Id, string Gateway, string EventId, string EventType,
     string RawPayload, bool IsProcessed, DateTime? ProcessedAt, DateTime CreatedAt);
@@ -40,7 +41,7 @@ public record GetAdminPaymentsQuery(
     string? Purpose, string? FailReason,
     long? MinAmount, long? MaxAmount,
     DateTime? From, DateTime? To,
-    string? Q, int Page, int PerPage) : IRequest<object>;
+    string? Q, int Page, int PerPage, int MaxPerPage = 100) : IRequest<object>;
 
 public class GetAdminPaymentsHandler(IApplicationDbContext db)
     : IRequestHandler<GetAdminPaymentsQuery, object>
@@ -49,8 +50,10 @@ public class GetAdminPaymentsHandler(IApplicationDbContext db)
     {
         var query = db.Payments.Where(p => p.Market == req.Market).AsQueryable();
 
-        if (!string.IsNullOrWhiteSpace(req.Status) &&
-            Enum.TryParse<PaymentStatus>(req.Status, true, out var status))
+        // "open" is any payment still under way.
+        if (string.Equals(req.Status, "open", StringComparison.OrdinalIgnoreCase))
+            query = query.Where(p => p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Processing || p.Status == PaymentStatus.Authorized);
+        else if (Enum.TryParse<PaymentStatus>(req.Status, true, out var status))
             query = query.Where(p => p.Status == status);
 
         if (!string.IsNullOrWhiteSpace(req.Gateway))
@@ -72,7 +75,12 @@ public class GetAdminPaymentsHandler(IApplicationDbContext db)
         if (req.To.HasValue)   query = query.Where(p => p.CreatedAt <= req.To.Value);
 
         if (!string.IsNullOrWhiteSpace(req.Q))
-            query = query.Where(p => p.GatewayReference != null && p.GatewayReference.Contains(req.Q));
+        {
+            var q     = req.Q.Trim();
+            var phone = q.Replace(" ", "");
+            var people = db.Users.Where(u => (u.FirstName + " " + u.LastName).Contains(q) || u.Phone.Contains(phone)).Select(u => u.Id);
+            query = query.Where(p => (p.GatewayReference != null && p.GatewayReference.Contains(q)) || p.Id == q || people.Contains(p.UserId));
+        }
 
         // Facets
         var allStatuses = await query
@@ -85,7 +93,7 @@ public class GetAdminPaymentsHandler(IApplicationDbContext db)
             ["status"] = allStatuses.ToDictionary(g => g.Status.ToLower(), g => g.Count)
         };
 
-        var perPage  = Math.Max(1, Math.Min(100, req.PerPage));
+        var perPage  = Math.Clamp(req.PerPage, 1, req.MaxPerPage);
         var total    = await query.CountAsync(ct);
         var lastPage = (int)Math.Ceiling((double)total / perPage);
 
@@ -95,7 +103,8 @@ public class GetAdminPaymentsHandler(IApplicationDbContext db)
             .Take(perPage)
             .Select(p => new PaymentRowDto(p.Id, p.UserId, p.Purpose, p.Amount, p.Currency,
                 p.Method.ToString(), p.Status.ToString(), p.Gateway, p.GatewayReference,
-                null, p.FailureReason, p.IsReconciled, p.Market, p.CreatedAt))
+                null, p.FailureReason, p.IsReconciled, p.Market, p.CreatedAt,
+                db.Users.Where(u => u.Id == p.UserId).Select(u => u.FirstName + " " + u.LastName).FirstOrDefault()))
             .ToListAsync(ct);
 
         return AdminApiResponse.Ok(rows, new AdminPagedMeta(req.Page, perPage, total, lastPage, facets));
@@ -122,7 +131,8 @@ public class GetAdminPaymentDetailHandler(IApplicationDbContext db)
 
         var payment = new PaymentRowDto(raw.Id, raw.UserId, raw.Purpose, raw.Amount, raw.Currency,
             raw.Method.ToString(), raw.Status.ToString(), raw.Gateway, raw.GatewayReference,
-            raw.IdempotencyKey, raw.FailureReason, raw.IsReconciled, raw.Market, raw.CreatedAt);
+            raw.IdempotencyKey, raw.FailureReason, raw.IsReconciled, raw.Market, raw.CreatedAt,
+            await db.Users.Where(u => u.Id == raw.UserId).Select(u => u.FirstName + " " + u.LastName).FirstOrDefaultAsync(ct));
 
         var webhooks = await db.WebhookEvents
             .Where(w => w.PaymentId == req.PaymentId)
@@ -189,18 +199,13 @@ public class GetAdminPaymentStatsHandler(IApplicationDbContext db)
 
 // ── GET /admin/payments/export ────────────────────────────────────────────────
 
-public record ExportPaymentsQuery(string StaffId) : IRequest<(string JobId, string StatusUrl)>;
+public record ExportPaymentsQuery(GetAdminPaymentsQuery Filter) : IRequest<byte[]>;
 
-public class ExportPaymentsHandler(IApplicationDbContext db, IJobDispatcher jobDispatcher)
-    : IRequestHandler<ExportPaymentsQuery, (string JobId, string StatusUrl)>
+public class ExportPaymentsHandler(IMediator mediator) : IRequestHandler<ExportPaymentsQuery, byte[]>
 {
-    public async Task<(string JobId, string StatusUrl)> Handle(ExportPaymentsQuery req, CancellationToken ct)
-    {
-        var job = new Domain.Entities.BackgroundJob
-            { Type = "report_payout_summary", Status = "queued", InitiatedByStaffId = req.StaffId };
-        db.BackgroundJobs.Add(job);
-        await db.SaveChangesAsync(ct);
-        jobDispatcher.Enqueue(job.Id, job.Type);
-        return (job.Id, $"/api/v1/admin/jobs/{job.Id}");
-    }
+    public async Task<byte[]> Handle(ExportPaymentsQuery req, CancellationToken ct) =>
+        Csv.FromList(await mediator.Send(req.Filter with { Page = 1, PerPage = Csv.MaxRows, MaxPerPage = Csv.MaxRows }, ct),
+            ("Payment", "id"), ("Date (UTC)", "created_at"), ("Person", "user_name"), ("For", "purpose"), ("Amount", "amount"),
+            ("Currency", "currency"), ("Paid with", "method"), ("Provider", "gateway"), ("Reference", "gateway_reference"),
+            ("Status", "status"), ("Why it failed", "failure_reason"));
 }

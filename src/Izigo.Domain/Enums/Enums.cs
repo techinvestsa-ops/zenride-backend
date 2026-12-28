@@ -119,5 +119,6 @@ public enum AuditAction
     CouponChange, IncentiveChange, ReferralConfigChange,
     SupportTicketAction, BroadcastAction,
     // Stored as numbers: only ever add at the end.
-    TripSharingStop
+    TripSharingStop,
+    DriverEdit, DriverForcedOffline, RiderUnflag, DocumentReview, DataExport
 }

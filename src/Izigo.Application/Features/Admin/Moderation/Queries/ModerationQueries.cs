@@ -26,6 +26,8 @@ public class GetModerationLogHandler(IApplicationDbContext db)
         AuditAction.RiderUnblock,
         AuditAction.RiderDelete,
         AuditAction.RiderFlag,
+        AuditAction.RiderUnflag,
+        AuditAction.DriverForcedOffline,
         AuditAction.RiderLogout,
         AuditAction.DriverSuspend,
         AuditAction.DriverBlock,
@@ -74,6 +76,21 @@ public class GetModerationLogHandler(IApplicationDbContext db)
             })
             .ToListAsync(ct);
 
-        return AdminApiResponse.Ok(entries, new AdminPagedMeta(req.Page, perPage, total, lastPage));
+        // Who it was done to. A driver may have been written down under either id.
+        var ids   = entries.Select(e => e.Target.Id).Where(id => id != null).Select(id => id!).Distinct().ToList();
+        var names = await db.Users.Where(u => ids.Contains(u.Id))
+            .Select(u => new { u.Id, Name = u.FirstName + " " + u.LastName }).ToDictionaryAsync(u => u.Id, u => u.Name.Trim(), ct);
+        foreach (var d in await db.DriverProfiles.Where(d => ids.Contains(d.Id))
+                     .Select(d => new { d.Id, Name = d.User.FirstName + " " + d.User.LastName }).ToListAsync(ct))
+            names.TryAdd(d.Id, d.Name.Trim());
+
+        var rows = entries.Select(e => new
+        {
+            e.Id, e.At, e.Actor, e.Action,
+            Target = new { e.Target.Type, e.Target.Id, Name = names.GetValueOrDefault(e.Target.Id ?? "") },
+            e.IpAddress, e.Reason
+        }).ToArray();
+
+        return AdminApiResponse.Ok(rows, new AdminPagedMeta(req.Page, perPage, total, lastPage));
     }
 }

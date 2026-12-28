@@ -352,15 +352,16 @@ public class PlatformAdminController : AdminBaseController
         return Ok(new { success = true, data = entry });
     }
 
-    /// <summary>Exports the audit log as a downloadable file. Returns 202 with job_id (audit.view required).</summary>
+    /// <summary>The activity log with its filters, as a CSV file (audit.view required).</summary>
     [HttpGet("api/v1/admin/audit-log/export")]
-    public async Task<IActionResult> ExportAuditLog(CancellationToken ct)
+    public async Task<IActionResult> ExportAuditLog([FromQuery] string? actor, [FromQuery] string? action,
+        [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] string? q, CancellationToken ct)
     {
         var check = CheckPermission("audit.view");
         if (check is not null) return check;
 
-        var result = await Mediator.Send(new ExportAuditLogQuery(StaffId), ct);
-        return Accepted(new { success = true, data = new { job_id = result.JobId, status_url = result.StatusUrl } });
+        return await FileAsync(await Mediator.Send(new ExportAuditLogQuery(
+            new GetAuditLogQuery(actor, action, null, null, from, to, q)), ct), "activity-log", ct);
     }
 
     // ── Realtime ─────────────────────────────────────────────────────────────

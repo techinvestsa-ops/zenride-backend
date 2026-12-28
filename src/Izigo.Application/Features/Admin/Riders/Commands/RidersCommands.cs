@@ -78,6 +78,31 @@ public class FlagRiderHandler(IApplicationDbContext db, IAuditService audit)
     }
 }
 
+// ── POST /admin/riders/{id}/unflag ────────────────────────────────────────────
+
+public record UnflagRiderCommand(string RiderId, string? Reason, string StaffId, string StaffName) : IRequest<RiderCommandResult>;
+
+public class UnflagRiderHandler(IApplicationDbContext db, IAuditService audit)
+    : IRequestHandler<UnflagRiderCommand, RiderCommandResult>
+{
+    public async Task<RiderCommandResult> Handle(UnflagRiderCommand cmd, CancellationToken ct)
+    {
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == cmd.RiderId && u.Role == UserRole.Rider, ct);
+        if (user is null) return new(false, "RIDER_NOT_FOUND");
+        if (!user.IsFlagged) return new(false, "NOT_FLAGGED");
+
+        var before = new { user.IsFlagged, user.FlagReason, user.FlagSeverity };
+        user.IsFlagged    = false;
+        user.FlagReason   = null;
+        user.FlagSeverity = null;
+
+        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.RiderUnflag,
+            "Rider", cmd.RiderId, cmd.Reason, before, new { IsFlagged = false }, ct: ct);
+        await db.SaveChangesAsync(ct);
+        return new(true, null);
+    }
+}
+
 // ── A07: POST /admin/riders/{id}/logout-all ───────────────────────────────────
 
 public record LogoutRiderAllCommand(string RiderId, string StaffId, string StaffName)

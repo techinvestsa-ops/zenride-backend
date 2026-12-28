@@ -123,7 +123,7 @@ public static class FakeServices
         mock.Setup(t => t.GenerateAccessToken(It.IsAny<User>())).Returns("test_access_token");
         mock.Setup(t => t.GenerateRefreshToken()).Returns("test_refresh_token");
         mock.Setup(t => t.ValidateRefreshToken(It.IsAny<string>())).Returns((string t) => t);
-        mock.Setup(t => t.GenerateAdminAccessToken(It.IsAny<Staff>())).Returns("test_admin_access_token");
+        mock.Setup(t => t.GenerateAdminAccessToken(It.IsAny<Staff>(), It.IsAny<string>())).Returns("test_admin_access_token");
         mock.Setup(t => t.GenerateAdminRefreshToken()).Returns("test_admin_refresh_token");
         mock.Setup(t => t.ValidateAdminRefreshToken(It.IsAny<string>())).Returns((string t) => t);
         return mock.Object;

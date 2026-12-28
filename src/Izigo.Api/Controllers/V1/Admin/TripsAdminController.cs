@@ -32,6 +32,7 @@ public class TripsAdminController : AdminBaseController
         [FromQuery] DateTime? to,
         [FromQuery] long? min_fare,
         [FromQuery] string? q,
+        [FromQuery] bool? booked_for,
         [FromQuery] int page = 1,
         [FromQuery] int per_page = 25,
         CancellationToken ct = default)
@@ -41,7 +42,7 @@ public class TripsAdminController : AdminBaseController
 
         return Ok(await Mediator.Send(new GetAdminTripsQuery(
             Market, vertical, status, payment_method, pay_status,
-            zone, driver_id, rider_id, from, to, min_fare, q, page, per_page), ct));
+            zone, driver_id, rider_id, from, to, min_fare, q, page, per_page, booked_for), ct));
     }
 
     /// <summary>Returns full trip detail: fare breakdown, settlement, payment, ratings, state timeline, and allowed actions.</summary>
@@ -179,22 +180,19 @@ public class TripsAdminController : AdminBaseController
         return Ok(new { success = true });
     }
 
-    /// <summary>Exports trip data with the same filters as the list; returns 202 with job_id for large ranges.</summary>
+    /// <summary>The trips list with its filters, as a CSV file.</summary>
     [HttpGet("export")]
     public async Task<IActionResult> ExportTrips(
-        [FromQuery] string? vertical,
-        [FromQuery] string? status,
-        [FromQuery] DateTime? from,
-        [FromQuery] DateTime? to,
+        [FromQuery] string? vertical, [FromQuery] string? status, [FromQuery] string? q,
+        [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] bool? booked_for,
         CancellationToken ct = default)
     {
         var check = CheckPermission("trips.view");
         if (check is not null) return check;
 
-        var result = await Mediator.Send(
-            new ExportTripsQuery(StaffId, Market, vertical, status, from, to), ct);
-
-        return Accepted(new { success = true, data = new { job_id = result.JobId, status_url = result.StatusUrl } });
+        var file = await Mediator.Send(new ExportTripsQuery(new GetAdminTripsQuery(
+            Market, vertical, status, null, null, null, null, null, from, to, null, q, 1, 1, booked_for)), ct);
+        return await FileAsync(file, "trips", ct);
     }
 }
 

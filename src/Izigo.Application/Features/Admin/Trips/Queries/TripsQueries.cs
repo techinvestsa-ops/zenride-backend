@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Rides.Helpers;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
@@ -38,15 +39,16 @@ public record TripDetailDto(
     TripDetailFareDto Fare, TripDetailSettlementDto Settlement,
     TripDetailPaymentDto Payment, TripDetailRatingsDto Ratings,
     IEnumerable<TripStateHistoryDto> StateHistory, IEnumerable<string> ActionsAllowed,
-    TripPassengerDto? BookedFor = null);
+    TripPassengerDto? BookedFor = null, string? ServiceClass = null,
+    IEnumerable<TripDetailStopDto>? Stops = null);
+
+public record TripDetailStopDto(string Label, decimal Lat, decimal Lng, DateTime? ArrivedAt);
 
 /// <summary>The person in the car, when the rider booked for someone else.</summary>
 public record TripPassengerDto(string Name, string PhoneMasked);
 
 public record TripRouteDto(string TripId, string? EncodedPolyline, LocationPoint[] GpsPoints);
 public record LocationPoint(decimal Lat, decimal Lng, DateTime RecordedAt);
-
-public record ExportTripsResult(string JobId, string StatusUrl);
 
 // ── GET /admin/trips ──────────────────────────────────────────────────────────
 // Filters: vertical, status, payment_method, pay_status, zone, driver_id, rider_id, from/to, min_fare
@@ -56,7 +58,7 @@ public record GetAdminTripsQuery(
     string? Vertical, string? Status, string? PaymentMethod, string? PayStatus,
     string? Zone, string? DriverId, string? RiderId,
     DateTime? From, DateTime? To, long? MinFare,
-    string? Q, int Page, int PerPage) : IRequest<object>;
+    string? Q, int Page, int PerPage, bool? BookedForOther = null, int MaxPerPage = 100) : IRequest<object>;
 
 public class GetAdminTripsHandler(IApplicationDbContext db) : IRequestHandler<GetAdminTripsQuery, object>
 {
@@ -65,12 +67,20 @@ public class GetAdminTripsHandler(IApplicationDbContext db) : IRequestHandler<Ge
         var query = db.Trips.Where(t => t.Market == req.Market).AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(req.Vertical) &&
-            Enum.TryParse<Vertical>(req.Vertical, true, out var vertical))
+            Enum.TryParse<Vertical>(req.Vertical.Replace("_", ""), true, out var vertical))
             query = query.Where(t => t.Vertical == vertical);
 
-        if (!string.IsNullOrWhiteSpace(req.Status) &&
-            Enum.TryParse<JobState>(req.Status, true, out var state))
-            query = query.Where(t => t.JobState == state);
+        query = req.Status?.ToLowerInvariant() switch
+        {
+            null or ""  => query,
+            "live"      => query.Where(t => !RideProjector.TerminalStates.Contains(t.JobState)),
+            "cancelled" => query.Where(t => t.JobState == JobState.CancelledByRider || t.JobState == JobState.CancelledByDriver ||
+                                            t.JobState == JobState.CancelledByAdmin),
+            var s when Enum.TryParse<JobState>(s.Replace("_", ""), true, out var state) => query.Where(t => t.JobState == state),
+            _           => query
+        };
+
+        if (req.BookedForOther == true) query = query.Where(t => t.ForSomeoneElseName != null && t.ForSomeoneElseName != "");
 
         if (!string.IsNullOrWhiteSpace(req.PaymentMethod) &&
             Enum.TryParse<PaymentMethod>(req.PaymentMethod, true, out var pm))
@@ -90,7 +100,15 @@ public class GetAdminTripsHandler(IApplicationDbContext db) : IRequestHandler<Ge
         if (req.MinFare.HasValue) query = query.Where(t => t.FareGross >= req.MinFare.Value);
 
         if (!string.IsNullOrWhiteSpace(req.Q))
-            query = query.Where(t => t.Code.Contains(req.Q));
+        {
+            // A trip is found by its code, either address, the rider, the driver or the plate.
+            var q     = req.Q.Trim();
+            var phone = q.Replace(" ", "");
+            var people = db.Users.Where(u => (u.FirstName + " " + u.LastName).Contains(q) || u.Phone.Contains(phone)).Select(u => u.Id);
+            var plates = db.Vehicles.Where(v => v.Plate.Contains(q)).Select(v => v.DriverId);
+            query = query.Where(t => t.Id == q || t.Code.Contains(q) || t.PickupLabel.Contains(q) || t.DropoffLabel.Contains(q) ||
+                                     people.Contains(t.RiderId) || (t.DriverId != null && (people.Contains(t.DriverId) || plates.Contains(t.DriverId))));
+        }
 
         // Facets by status
         var allForFacets = await query.GroupBy(t => t.JobState)
@@ -101,7 +119,7 @@ public class GetAdminTripsHandler(IApplicationDbContext db) : IRequestHandler<Ge
             ["status"] = allForFacets.ToDictionary(g => g.State.ToLower(), g => g.Count)
         };
 
-        var perPage  = Math.Max(1, Math.Min(100, req.PerPage));
+        var perPage  = Math.Clamp(req.PerPage, 1, req.MaxPerPage);
         var total    = await query.CountAsync(ct);
         var lastPage = (int)Math.Ceiling((double)total / perPage);
 
@@ -261,7 +279,10 @@ public class GetAdminTripDetailHandler(IApplicationDbContext db)
             stateHistory,
             actionsAllowed,
             string.IsNullOrWhiteSpace(trip.ForSomeoneElseName) ? null : new TripPassengerDto(
-                trip.ForSomeoneElseName, GetLiveOpsHandler.MaskPhone(trip.ForSomeoneElsePhone ?? "")));
+                trip.ForSomeoneElseName, GetLiveOpsHandler.MaskPhone(trip.ForSomeoneElsePhone ?? "")),
+            trip.ServiceClass.ToString(),
+            TripStops.Read(trip.StopsJson)
+                .Select(s => new TripDetailStopDto(s.Label, (decimal)s.Lat, (decimal)s.Lng, s.ArrivedAt)).ToArray());
     }
 
     private static string[] BuildActionsAllowed(Domain.Entities.Trip trip)
@@ -272,7 +293,7 @@ public class GetAdminTripDetailHandler(IApplicationDbContext db)
             actions.Add("refund");
             actions.Add("adjust_fare");
         }
-        if (trip.JobState != JobState.Disputed)
+        if (trip.JobState != JobState.Disputed && RideProjector.TerminalStates.Contains(trip.JobState))
             actions.Add("reopen");
         return [.. actions];
     }
@@ -305,26 +326,16 @@ public class GetTripRouteHandler(IApplicationDbContext db) : IRequestHandler<Get
 }
 
 // ── GET /admin/trips/export ───────────────────────────────────────────────────
-// Same filters; 202 + job_id for large ranges
+// The list with its filters, as a CSV file.
 
-public record ExportTripsQuery(string StaffId, string Market,
-    string? Vertical, string? Status, DateTime? From, DateTime? To) : IRequest<ExportTripsResult>;
+public record ExportTripsQuery(GetAdminTripsQuery Filter) : IRequest<byte[]>;
 
-public class ExportTripsHandler(IApplicationDbContext db, IJobDispatcher jobDispatcher)
-    : IRequestHandler<ExportTripsQuery, ExportTripsResult>
+public class ExportTripsHandler(IMediator mediator) : IRequestHandler<ExportTripsQuery, byte[]>
 {
-    public async Task<ExportTripsResult> Handle(ExportTripsQuery req, CancellationToken ct)
-    {
-        var job = new Domain.Entities.BackgroundJob
-        {
-            Type               = "report_daily_trips",
-            Status             = "queued",
-            InitiatedByStaffId = req.StaffId
-        };
-        db.BackgroundJobs.Add(job);
-        await db.SaveChangesAsync(ct);
-
-        jobDispatcher.Enqueue(job.Id, job.Type);
-        return new(job.Id, $"/api/v1/admin/jobs/{job.Id}");
-    }
+    public async Task<byte[]> Handle(ExportTripsQuery req, CancellationToken ct) =>
+        Csv.FromList(await mediator.Send(req.Filter with { Page = 1, PerPage = Csv.MaxRows, MaxPerPage = Csv.MaxRows }, ct),
+            ("Trip", "code"), ("Date (UTC)", "created_at"), ("Service", "vertical"), ("Rider", "rider.name"),
+            ("Booked for", "booked_for"), ("Driver", "driver.name"), ("Plate", "driver.plate"), ("Route", "route"),
+            ("Distance km", "distance_km"), ("Minutes", "duration_min"), ("Fare", "fare_gross"), ("Commission", "commission"),
+            ("Currency", "currency"), ("Paid with", "payment_method"), ("Payment", "payment_status"), ("Status", "status"));
 }

@@ -40,6 +40,7 @@ public static class DbSeeder
         await SeedPlatformConfigAsync(db, logger);
         await SeedSuperAdminAsync(db, config, hasher, logger);
         await MarkOpenInvitesPendingAsync(db, logger);
+        await MarkApprovedPapersAsync(db, logger);
         await SeedFareRulesAsync(db, logger);
         await ApplyGuineaFaresAsync(db, logger);
         await SeedDispatchConfigsAsync(db, logger);
@@ -48,6 +49,29 @@ public static class DbSeeder
         await SeedFeatureFlagsAsync(db, logger);
         await SeedCiZonesAsync(db, logger);
         await SeedCiContentAsync(db, logger);
+    }
+
+    /// <summary>
+    /// Approving a driver used to leave their papers marked "submitted". Papers that were
+    /// already there when the driver was approved count as approved with them.
+    /// </summary>
+    public static async Task MarkApprovedPapersAsync(ApplicationDbContext db, ILogger logger)
+    {
+        var docs = await (
+            from d in db.DriverDocuments
+            from p in db.DriverProfiles.Where(p => p.Id == d.DriverId || p.UserId == d.DriverId)
+            from o in db.DriverOnboardings.Where(o => o.DriverId == p.Id || o.DriverId == p.UserId)
+            where d.Status == OnboardingStepStatus.Submitted && p.KycStatus == KycStatus.Approved
+                  && o.ReviewedAt != null && d.CreatedAt <= o.ReviewedAt
+            select new { Doc = d, o.ReviewedAt }).ToListAsync();
+        if (docs.Count == 0) return;
+        foreach (var x in docs)
+        {
+            x.Doc.Status = OnboardingStepStatus.Approved;
+            x.Doc.ReviewedAt = x.ReviewedAt;
+        }
+        await db.SaveChangesAsync();
+        logger.LogInformation("[Seed] Marked {Count} papers of approved drivers as approved.", docs.Count);
     }
 
     /// <summary>

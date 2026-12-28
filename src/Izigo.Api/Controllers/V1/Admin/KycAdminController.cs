@@ -196,6 +196,8 @@ public class KycAdminController : AdminBaseController
         var result = await Mediator.Send(new ReviewDocumentCommand(
             id, req.Decision, req.Reason, req.ExpiresAt, StaffId, CurrentStaff.Email ?? StaffId), ct);
 
+        if (result.ErrorCode is not (null or "DOCUMENT_NOT_FOUND"))
+            return UnprocessableEntity(new { success = false, error = new { code = result.ErrorCode } });
         return result.Success
             ? Ok(new { success = true })
             : NotFound(new { success = false, error = new { code = result.ErrorCode } });

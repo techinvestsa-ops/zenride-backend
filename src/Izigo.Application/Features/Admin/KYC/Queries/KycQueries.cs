@@ -1,3 +1,4 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Models;
 using Izigo.Domain.Enums;
@@ -34,8 +35,9 @@ public record KycMetricsDto(int QueueDepth, double? OldestWaitHours,
     IEnumerable<KycReviewerStatDto> ApprovalsPerReviewer,
     IEnumerable<KycRejectionReasonStatDto> RejectionReasonsRanked);
 
-public record ExpiringDocumentDto(string DriverId, string DriverName,
-    string DocumentType, string? DocumentStatus, DateTime ExpiresAt, int DaysUntilExpiry);
+/// <param name="DocumentStatus">to_review, expired or expiring.</param>
+public record ExpiringDocumentDto(string DocumentId, string DriverId, string DriverName,
+    string DocumentType, string DocumentStatus, DateTime? ExpiresAt, int? DaysUntilExpiry, DateTime SentAt);
 
 // ── Internal projection types (not exposed in API) ───────────────────────────
 
@@ -354,34 +356,35 @@ public class GetExpiringDocumentsHandler(IApplicationDbContext db)
     public async Task<object> Handle(GetExpiringDocumentsQuery req, CancellationToken ct)
     {
         var now    = DateTime.UtcNow;
-        var cutoff = now.AddDays(req.WithinDays);
+        var cutoff = now.AddDays(Math.Clamp(req.WithinDays, 1, 365));
 
+        // Papers that ran out or soon will, and new ones an approved driver sent in since.
         var docs = await db.DriverDocuments
-            .Where(d => d.Status == OnboardingStepStatus.Approved
-                     && d.ExpiresAt.HasValue
-                     && d.ExpiresAt.Value >= now
-                     && d.ExpiresAt.Value <= cutoff)
-            .Select(d => new { d.Id, d.DriverId, d.Type, d.Status, d.ExpiresAt })
+            .Where(d => (d.Status == OnboardingStepStatus.Approved && d.ExpiresAt != null && d.ExpiresAt <= cutoff)
+                     || (d.Status == OnboardingStepStatus.Submitted && db.DriverProfiles.Any(p =>
+                            (p.Id == d.DriverId || p.UserId == d.DriverId) && p.KycStatus == KycStatus.Approved)))
+            .Select(d => new { d.Id, d.DriverId, d.Type, d.Status, d.ExpiresAt, d.CreatedAt })
             .ToListAsync(ct);
 
         var driverIds = docs.Select(d => d.DriverId).Distinct().ToList();
-        var drivers   = await db.DriverProfiles
-            .Where(d => driverIds.Contains(d.Id))
-            .Select(d => new { d.Id, d.User.FirstName, d.User.LastName })
-            .ToListAsync(ct);
-        var driverMap = drivers.ToDictionary(d => d.Id);
+        var drivers   = (await db.DriverProfiles
+                .Where(d => driverIds.Contains(d.Id) || driverIds.Contains(d.UserId))
+                .Select(d => new { d.Id, d.UserId, d.User.FirstName, d.User.LastName })
+                .ToListAsync(ct))
+            .ByEitherId(d => d.Id, d => d.UserId);
 
         var result = docs.Select(d =>
         {
-            driverMap.TryGetValue(d.DriverId, out var drv);
+            drivers.TryGetValue(d.DriverId, out var drv);
             return new ExpiringDocumentDto(
-                d.DriverId,
+                d.Id, drv?.Id ?? d.DriverId,
                 drv is not null ? $"{drv.FirstName} {drv.LastName}".Trim() : "—",
                 d.Type.ToString(),
-                d.Status.ToString(),
-                d.ExpiresAt!.Value,
-                (int)Math.Ceiling((d.ExpiresAt.Value - now).TotalDays));
-        }).OrderBy(d => d.ExpiresAt).ToArray();
+                d.Status == OnboardingStepStatus.Submitted ? "to_review" : d.ExpiresAt < now ? "expired" : "expiring",
+                d.ExpiresAt,
+                d.ExpiresAt is { } end ? (int)Math.Ceiling((end - now).TotalDays) : null,
+                d.CreatedAt);
+        }).OrderBy(d => d.DocumentStatus == "to_review" ? 0 : 1).ThenBy(d => d.ExpiresAt).ToArray();
 
         return AdminApiResponse.Ok(result, new AdminPagedMeta(1, result.Length, result.Length, 1));
     }

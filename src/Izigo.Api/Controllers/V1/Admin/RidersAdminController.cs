@@ -30,6 +30,16 @@ public class RidersAdminController : AdminBaseController
             new GetAdminRidersQuery(Market, status, zone, min_trips, has_wallet_balance, q, page, per_page), ct));
     }
 
+    /// <summary>The riders list with its filters, as a CSV file.</summary>
+    [HttpGet("export")]
+    public async Task<IActionResult> ExportRiders([FromQuery] string? status, [FromQuery] string? q, CancellationToken ct = default)
+    {
+        var check = CheckPermission("riders.view");
+        if (check is not null) return check;
+        return await FileAsync(await Mediator.Send(new ExportRidersQuery(
+            new GetAdminRidersQuery(Market, status, null, null, null, q, 1, 1)), ct), "riders", ct);
+    }
+
     /// <summary>Returns the full rider profile: counters, recent trips, wallet ledger, devices, flags, referral tree.</summary>
     [HttpGet("{id}")]
     public async Task<IActionResult> GetRider(string id, CancellationToken ct = default)
@@ -111,6 +121,21 @@ public class RidersAdminController : AdminBaseController
         return result.Success
             ? Ok(new { success = true })
             : NotFound(new { success = false, error = new { code = result.ErrorCode } });
+    }
+
+    /// <summary>Takes the flag off a rider once the matter is settled.</summary>
+    [HttpPost("{id}/unflag")]
+    public async Task<IActionResult> UnflagRider(string id, [FromBody] UnflagRiderRequest? req, CancellationToken ct = default)
+    {
+        var check = CheckPermission("riders.moderate");
+        if (check is not null) return check;
+
+        var result = await Mediator.Send(
+            new UnflagRiderCommand(id, req?.Reason, StaffId, CurrentStaff.Email ?? StaffId), ct);
+        if (result.Success) return Ok(new { success = true });
+        return result.ErrorCode == "RIDER_NOT_FOUND"
+            ? NotFound(new { success = false, error = new { code = result.ErrorCode } })
+            : Conflict(new { success = false, error = new { code = result.ErrorCode } });
     }
 
     /// <summary>Revokes all active sessions for a rider (reported account takeover).</summary>
@@ -243,3 +268,4 @@ public record UpdateRiderRequest(string? FirstName, string? LastName, string? Em
     string? Phone, string? Language);
 public record BlockRiderRequest(string Reason, bool CancelActiveTrip = false);
 public record ReasonOnlyRequest(string Reason);
+public record UnflagRiderRequest(string? Reason);

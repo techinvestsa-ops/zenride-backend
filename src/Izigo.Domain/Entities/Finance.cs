@@ -172,7 +172,7 @@ public class FareRule : BaseEntity
 
 public class CommissionConfig : BaseEntity
 {
-    public decimal CommissionRate { get; set; } = 0.20m;
+    public decimal CommissionRate { get; set; } = 0.25m;
     public decimal BonusRate { get; set; } = 0.035m;
     public string BonusLabel { get; set; } = "ChopMonie Bonus";
     public long CashSettlementCap { get; set; } = 150_000;

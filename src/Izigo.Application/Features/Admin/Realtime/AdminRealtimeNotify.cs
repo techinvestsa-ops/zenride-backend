@@ -91,6 +91,22 @@ public static class AdminRealtimeNotify
         }, ct);
     }
 
+    /// <summary>Tells the money team a driver did not get paid.</summary>
+    public static Task PayoutFailedAsync(IRealtimeService realtime, Payout payout, CancellationToken ct = default)
+    {
+        var m = NormalizeMarket(payout.Market);
+        return SafePublishAsync(realtime, m, "payout.failed", new
+        {
+            payout_id = payout.Id,
+            driver_id = payout.DriverId,
+            amount    = payout.NetAmount,
+            currency  = payout.Currency,
+            reason    = payout.FailureReason,
+            market    = m,
+            at        = DateTime.UtcNow,
+        }, ct);
+    }
+
     private static string VerticalSlug(Vertical vertical) => vertical switch
     {
         Vertical.CoRide  => "co_ride",

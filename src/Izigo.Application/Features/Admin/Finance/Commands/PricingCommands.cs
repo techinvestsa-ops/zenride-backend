@@ -130,7 +130,7 @@ public class UpdateCommissionHandler(IApplicationDbContext db, IAuditService aud
 }
 
 // ── PUT /admin/pricing/surge/{zone_id} ───────────────────────────────────────
-// multiplier, expires_at, reason. Above 1.6× requires second approver.
+// multiplier, expires_at, reason. The highest price is the one quotes allow (SurgePricing.MaxMultiplier).
 
 public record UpdateSurgeCommand(string ZoneId, decimal Multiplier, DateTime? ExpiresAt,
     string Reason, string StaffId, string StaffName, string Market) : IRequest<FinanceCommandResult>;
@@ -140,12 +140,15 @@ public class UpdateSurgeHandler(IApplicationDbContext db, IAuditService audit)
 {
     public async Task<FinanceCommandResult> Handle(UpdateSurgeCommand cmd, CancellationToken ct)
     {
-        var zone = await db.Zones.AnyAsync(z => z.Id == cmd.ZoneId, ct);
+        var zone = await db.Zones.AnyAsync(z => z.Id == cmd.ZoneId && z.Market == cmd.Market, ct);
         if (!zone) return new(false, "ZONE_NOT_FOUND");
 
-        // Above 1.6× requires a second approver (spec: "should require a second approver")
-        if (cmd.Multiplier > 1.6m)
-            return new(false, "SECOND_APPROVER_REQUIRED");
+        if (cmd.Multiplier < 1.0m) return new(false, "INVALID_MULTIPLIER");
+        if (cmd.Multiplier > Quotes.Helpers.SurgePricing.MaxMultiplier) return new(false, "SECOND_APPROVER_REQUIRED");
+        // It always runs out by itself: a forgotten higher price would keep charging riders.
+        var now = DateTime.UtcNow;
+        DateTime? expiresAt = cmd.Multiplier == 1.0m ? null : cmd.ExpiresAt ?? now.AddHours(2);
+        if (expiresAt <= now || expiresAt > now.AddDays(1)) return new(false, "INVALID_EXPIRY");
 
         var existing = await db.SurgeZones.FirstOrDefaultAsync(s => s.ZoneId == cmd.ZoneId, ct);
         var before   = existing is not null ? (object)new { existing.Multiplier, existing.IsActive } : null;
@@ -159,13 +162,13 @@ public class UpdateSurgeHandler(IApplicationDbContext db, IAuditService audit)
         existing.Multiplier           = cmd.Multiplier;
         existing.IsAutomatic          = false; // manual override
         existing.IsActive             = cmd.Multiplier > 1.0m;
-        existing.ExpiresAt            = cmd.ExpiresAt;
+        existing.ExpiresAt            = expiresAt;
         existing.Reason               = cmd.Reason;
         existing.OverriddenByStaffId  = cmd.StaffId;
 
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.SurgeOverride,
             "SurgeZone", cmd.ZoneId, cmd.Reason, before,
-            new { cmd.Multiplier, cmd.ExpiresAt }, market: cmd.Market, ct: ct);
+            new { cmd.Multiplier, ExpiresAt = expiresAt }, market: cmd.Market, ct: ct);
         await db.SaveChangesAsync(ct);
         return new(true, null);
     }

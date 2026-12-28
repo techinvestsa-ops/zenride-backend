@@ -125,13 +125,14 @@ public class FinanceAdminController : AdminBaseController
 
     /// <summary>Exports payment records. Finance takes this monthly.</summary>
     [HttpGet("api/v1/admin/payments/export")]
-    public async Task<IActionResult> ExportPayments(CancellationToken ct = default)
+    public async Task<IActionResult> ExportPayments([FromQuery] string? status, [FromQuery] string? q,
+        [FromQuery] DateTime? from, [FromQuery] DateTime? to, CancellationToken ct = default)
     {
         var check = CheckPermission("payments.view");
         if (check is not null) return check;
 
-        var (jobId, statusUrl) = await Mediator.Send(new ExportPaymentsQuery(StaffId), ct);
-        return Accepted(new { success = true, data = new { job_id = jobId, status_url = statusUrl } });
+        return await FileAsync(await Mediator.Send(new ExportPaymentsQuery(new GetAdminPaymentsQuery(
+            Market, status, null, null, null, null, null, null, from, to, q, 1, 1)), ct), "payments", ct);
     }
 
     // ── A11 Wallets ───────────────────────────────────────────────────────────
@@ -384,9 +385,12 @@ public class FinanceAdminController : AdminBaseController
         if (!req.Ids.Any())
             return BadRequest(new { success = false, error = new { code = "IDS_REQUIRED" } });
 
-        var (jobId, statusUrl) = await Mediator.Send(new BulkApprovePayoutsCommand(
+        var done = await Mediator.Send(new BulkApprovePayoutsCommand(
             req.Ids, StaffId, CurrentStaff.Email ?? StaffId, Market), ct);
-        return Accepted(new { success = true, data = new { job_id = jobId, status_url = statusUrl } });
+        return Accepted(new { success = true, data = new
+        {
+            job_id = done.JobId, status_url = done.StatusUrl, approved = done.Approved, skipped = done.Skipped
+        } });
     }
 
     // ── A12 Cash Settlement ───────────────────────────────────────────────────
@@ -538,7 +542,7 @@ public class FinanceAdminController : AdminBaseController
         return Ok(await Mediator.Send(new GetSurgeQuery(Market), ct));
     }
 
-    /// <summary>Overrides surge for a zone. Above 1.6× returns 422 SECOND_APPROVER_REQUIRED.</summary>
+    /// <summary>Overrides surge for a zone. Above 1.5× returns 422 SECOND_APPROVER_REQUIRED.</summary>
     [HttpPut("api/v1/admin/pricing/surge/{zoneId}")]
     public async Task<IActionResult> UpdateSurge(string zoneId,
         [FromBody] SurgeRequest req, CancellationToken ct = default)
@@ -560,8 +564,10 @@ public class FinanceAdminController : AdminBaseController
                 {
                     success = false,
                     error = new { code = result.ErrorCode,
-                        message = "Surge above 1.6× requires a second approver." }
+                        message = "The highest price for a busy zone is 1.5 times the normal one." }
                 });
+            if (result.ErrorCode is "INVALID_MULTIPLIER" or "INVALID_EXPIRY")
+                return UnprocessableEntity(new { success = false, error = new { code = result.ErrorCode } });
             return NotFound(new { success = false, error = new { code = result.ErrorCode } });
         }
         return Ok(new { success = true });

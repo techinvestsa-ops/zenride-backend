@@ -1,4 +1,7 @@
+using System.Text.Json;
+using Izigo.Application.Common.Interfaces;
 using Izigo.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
 
 namespace Izigo.Application.Features.Admin.Auth;
 
@@ -100,12 +103,31 @@ public static class AdminRoles
         ])
     };
 
-    /// <summary>Computes effective permissions: role base + granted overrides − revoked overrides.</summary>
-    public static string[] GetEffectivePermissions(Staff staff)
+    /// <summary>What a role allows: the set edited in the dashboard, or the built-in one. A super admin always has everything.</summary>
+    public static string[] BaseFor(string roleKey, string? editedJson)
     {
-        var basePerms = Roles.TryGetValue(staff.RoleKey, out var role)
-            ? role.Permissions
-            : [];
+        var builtIn = Roles.TryGetValue(roleKey, out var role) ? role.Permissions : [];
+        if (roleKey == "super_admin" || string.IsNullOrWhiteSpace(editedJson)) return builtIn;
+        try
+        {
+            return JsonSerializer.Deserialize<string[]>(editedJson)?.Intersect(AllPermissions).ToArray() ?? builtIn;
+        }
+        catch (JsonException)
+        {
+            return builtIn;
+        }
+    }
+
+    /// <summary>What this person may do right now, with any edit made to their role.</summary>
+    public static async Task<string[]> EffectiveAsync(IApplicationDbContext db, Staff staff, CancellationToken ct) =>
+        GetEffectivePermissions(staff, await db.StaffRoleCustomizations.AsNoTracking()
+            .Where(r => r.RoleKey == staff.RoleKey).Select(r => r.PermissionsJson).FirstOrDefaultAsync(ct));
+
+    /// <summary>Computes effective permissions: role base + granted overrides − revoked overrides.</summary>
+    /// <param name="editedJson">The role's edited set, when there is one.</param>
+    public static string[] GetEffectivePermissions(Staff staff, string? editedJson)
+    {
+        var basePerms = BaseFor(staff.RoleKey, editedJson);
 
         return basePerms
             .Union(staff.GrantedPermissions)

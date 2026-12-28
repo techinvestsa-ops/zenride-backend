@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Admin.Zones;
 using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Features.Rides.Helpers;
@@ -297,6 +298,7 @@ public class GetDemandHandler(IApplicationDbContext db) : IRequestHandler<GetDem
             .Where(z => z.Market == req.Market)
             .Select(z => new { z.Id, z.Name, z.PolygonGeoJson })
             .ToListAsync(ct);
+        var nearest = await NearestZone.LoadAsync(db, req.Market, ct);
 
         var zoneIds = zones.Select(z => z.Id).ToList();
 
@@ -305,19 +307,23 @@ public class GetDemandHandler(IApplicationDbContext db) : IRequestHandler<GetDem
                      && (s.ExpiresAt == null || s.ExpiresAt > DateTime.UtcNow))
             .ToDictionaryAsync(s => s.ZoneId, s => s.Multiplier, ct);
 
-        // Unmatched requests per zone — trips in Broadcasting state in each zone
-        // (We approximate zone assignment via pickup coordinates + zone center proximity)
-        var broadcasting = await db.Trips
-            .Where(t => t.Market == req.Market && t.JobState == JobState.Broadcasting)
-            .Select(t => new { t.PickupLat, t.PickupLng })
-            .ToListAsync(ct);
+        // Riders waiting for a driver, each counted once in the zone closest to the pickup.
+        // Rides booked for later are not waiting yet.
+        var dueBy = ScheduledRides.DueCutoff(DateTime.UtcNow);
+        var waiting = (await db.Trips
+                .Where(t => t.Market == req.Market && t.JobState == JobState.Broadcasting &&
+                            (t.ScheduledAt == null || t.ScheduledAt <= dueBy))
+                .Select(t => new { t.PickupLat, t.PickupLng })
+                .ToListAsync(ct))
+            .Select(t => nearest.Of(t.PickupLat, t.PickupLng)?.Id)
+            .Where(id => id != null)
+            .GroupBy(id => id!)
+            .ToDictionary(g => g.Key, g => g.Count());
 
         var zoneData = zones.Select(z =>
         {
             var multiplier = surges.GetValueOrDefault(z.Id, 1.0m);
-            var unmatched  = broadcasting.Count(t =>
-                GetLiveOpsHandler.HaversineKm((double)t.PickupLat, (double)t.PickupLng,
-                    (double)(z.PolygonGeoJson.Contains("center") ? 0 : 0), 0) < 10);
+            var unmatched  = waiting.GetValueOrDefault(z.Id);
 
             // Demand level based on unmatched count
             var level = unmatched switch { > 20 => "critical", > 10 => "high", > 3 => "medium", _ => "low" };
@@ -356,18 +362,20 @@ public class GetJobTrackHandler(IApplicationDbContext db, IOptions<OpsSettings> 
         if (trip.DriverId is not null)
         {
             var loc = await db.DriverProfiles
-                .Where(d => d.Id == trip.DriverId)
+                .Where(d => d.Id == trip.DriverId || d.UserId == trip.DriverId)
                 .Select(d => new { d.LastLat, d.LastLng })
                 .FirstOrDefaultAsync(ct);
 
             driverLat = loc?.LastLat;
             driverLng = loc?.LastLng;
 
-            if (driverLat.HasValue && driverLng.HasValue)
+            // Towards the rider first, then towards the destination once they are on board.
+            var onBoard = trip.JobState is JobState.PickedUp or JobState.EnRouteToDropoff or JobState.ArrivedAtDropoff;
+            if (driverLat.HasValue && driverLng.HasValue && !RideProjector.TerminalStates.Contains(trip.JobState))
             {
                 var distKm = GetLiveOpsHandler.HaversineKm(
                     (double)driverLat, (double)driverLng,
-                    (double)trip.PickupLat, (double)trip.PickupLng);
+                    (double)(onBoard ? trip.DropoffLat : trip.PickupLat), (double)(onBoard ? trip.DropoffLng : trip.PickupLng));
                 etaMinutes = (int)Math.Ceiling(distKm / opsOptions.Value.EtaSpeedKmh * 60.0);
             }
         }

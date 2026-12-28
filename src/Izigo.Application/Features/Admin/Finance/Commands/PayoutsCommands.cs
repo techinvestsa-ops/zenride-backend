@@ -1,3 +1,4 @@
+using Izigo.Application.Features.Admin.Realtime;
 using Izigo.Application.Common.Interfaces;
 using Izigo.Application.Common.Helpers;
 using Izigo.Domain.Enums;
@@ -88,7 +89,7 @@ public class MarkPayoutPaidHandler(IApplicationDbContext db, IAuditService audit
 public record MarkPayoutFailedCommand(string PayoutId, string Reason, string StaffId,
     string StaffName, string Market) : IRequest<FinanceCommandResult>;
 
-public class MarkPayoutFailedHandler(IApplicationDbContext db, IAuditService audit)
+public class MarkPayoutFailedHandler(IApplicationDbContext db, IAuditService audit, IRealtimeService realtime)
     : IRequestHandler<MarkPayoutFailedCommand, FinanceCommandResult>
 {
     public async Task<FinanceCommandResult> Handle(MarkPayoutFailedCommand cmd, CancellationToken ct)
@@ -105,6 +106,7 @@ public class MarkPayoutFailedHandler(IApplicationDbContext db, IAuditService aud
             "Payout", cmd.PayoutId, cmd.Reason, new { Status = "Processing" },
             new { Status = "Failed" }, market: cmd.Market, ct: ct);
         await db.SaveChangesAsync(ct);
+        await AdminRealtimeNotify.PayoutFailedAsync(realtime, payout, ct);
         return new(true, null);
     }
 }
@@ -264,12 +266,15 @@ public class NetOffCashHandler(IApplicationDbContext db, IAuditService audit)
 // ids[] → 202 + job id. Partial failure must report per-id outcomes.
 
 public record BulkApprovePayoutsCommand(List<string> Ids, string StaffId, string StaffName,
-    string Market) : IRequest<(string JobId, string StatusUrl)>;
+    string Market) : IRequest<BulkApproveResult>;
+
+/// <param name="Skipped">Asked for but no longer waiting, so left as they were.</param>
+public record BulkApproveResult(string JobId, string StatusUrl, List<string> Approved, List<string> Skipped);
 
 public class BulkApprovePayoutsHandler(IApplicationDbContext db, IAuditService audit)
-    : IRequestHandler<BulkApprovePayoutsCommand, (string JobId, string StatusUrl)>
+    : IRequestHandler<BulkApprovePayoutsCommand, BulkApproveResult>
 {
-    public async Task<(string JobId, string StatusUrl)> Handle(BulkApprovePayoutsCommand cmd, CancellationToken ct)
+    public async Task<BulkApproveResult> Handle(BulkApprovePayoutsCommand cmd, CancellationToken ct)
     {
         var job = new Domain.Entities.BackgroundJob
         {
@@ -300,12 +305,12 @@ public class BulkApprovePayoutsHandler(IApplicationDbContext db, IAuditService a
             job.Error = $"Not pending, left unchanged: {string.Join(", ", skipped)}";
 
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.PayoutApprove,
-            "Payout", "bulk", reason: $"Bulk approve {cmd.Ids.Count} payouts",
-            after: new { PayoutIds = cmd.Ids, JobId = job.Id },
+            "Payout", "bulk", reason: $"Bulk approve {payouts.Count} payouts",
+            after: new { PayoutIds = payouts.Select(p => p.Id).ToList(), Skipped = skipped, JobId = job.Id },
             market: cmd.Market, ct: ct);
 
         await db.SaveChangesAsync(ct);
-        return (job.Id, $"/api/v1/admin/jobs/{job.Id}");
+        return new(job.Id, $"/api/v1/admin/jobs/{job.Id}", payouts.Select(p => p.Id).ToList(), skipped);
     }
 }
 

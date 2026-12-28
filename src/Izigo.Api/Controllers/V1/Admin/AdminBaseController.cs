@@ -1,4 +1,5 @@
 using Izigo.Application.Common.Interfaces;
+using Izigo.Domain.Enums;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
@@ -31,6 +32,15 @@ public abstract class AdminBaseController : ControllerBase
                 success = false,
                 error   = new { code = "FORBIDDEN", message = $"Missing permission: {perm}" }
             });
+
+    /// <summary>Sends a CSV and writes down who took it: these files hold people's details.</summary>
+    protected async Task<IActionResult> FileAsync(byte[] csv, string name, CancellationToken ct)
+    {
+        await HttpContext.RequestServices.GetRequiredService<IAuditService>().RecordAsync(
+            StaffId, CurrentStaff.Email ?? StaffId, AuditAction.DataExport, "File", name, market: Market, ct: ct);
+        await HttpContext.RequestServices.GetRequiredService<IApplicationDbContext>().SaveChangesAsync(ct);
+        return File(csv, "text/csv", $"zenride-{name}-{DateTime.UtcNow:yyyy-MM-dd}.csv");
+    }
 
     /// <summary>Standard 403 when an app token is used on an admin route.</summary>
     protected static IActionResult NotStaff() =>

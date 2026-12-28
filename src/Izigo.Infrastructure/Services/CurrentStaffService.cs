@@ -81,6 +81,8 @@ public class CurrentStaffService(
         }
 
         _roleKey = staff.RoleKey;
-        _permissions = [.. AdminRoles.GetEffectivePermissions(staff)];
+        var edited = db.StaffRoleCustomizations.AsNoTracking()
+            .Where(r => r.RoleKey == staff.RoleKey).Select(r => r.PermissionsJson).FirstOrDefault();
+        _permissions = [.. AdminRoles.GetEffectivePermissions(staff, edited)];
     }
 }

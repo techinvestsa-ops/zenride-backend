@@ -21,7 +21,7 @@ public class AdminAuthController : AdminBaseController
     [HttpPost("auth/login")]
     public async Task<IActionResult> Login([FromBody] AdminLoginRequest req, CancellationToken ct)
     {
-        var result = await Mediator.Send(new AdminLoginCommand(req.Email, req.Password), ct);
+        var result = await Mediator.Send(new AdminLoginCommand(req.Email, req.Password, Device), ct);
 
         if (result.ErrorCode is not null)
         {
@@ -42,12 +42,22 @@ public class AdminAuthController : AdminBaseController
         return Ok(new { success = true, data = result.Bundle });
     }
 
+    /// <summary>The browser signing in, so someone can recognise their own sessions.</summary>
+    private string? Device
+    {
+        get
+        {
+            var ua = Request.Headers.UserAgent.ToString();
+            return ua.Length == 0 ? null : ua[..Math.Min(ua.Length, 250)];
+        }
+    }
+
     /// <summary>Verifies the TOTP or backup code to complete 2FA login.</summary>
     [AllowAnonymous]
     [HttpPost("auth/2fa/verify")]
     public async Task<IActionResult> Verify2Fa([FromBody] TwoFaVerifyRequest req, CancellationToken ct)
     {
-        var result = await Mediator.Send(new Verify2FaCommand(req.ChallengeToken, req.Code), ct);
+        var result = await Mediator.Send(new Verify2FaCommand(req.ChallengeToken, req.Code, Device), ct);
 
         if (result.ErrorCode is not null)
         {
@@ -71,6 +81,17 @@ public class AdminAuthController : AdminBaseController
                 : BadRequest(new { success = false, error = new { code = result.ErrorCode } });
 
         return Ok(new { success = true, data = result.Dto });
+    }
+
+    /// <summary>Switches two-step sign-in on once a code from the phone checks out.</summary>
+    [Authorize(Policy = "AdminPolicy")]
+    [HttpPost("auth/2fa/confirm")]
+    public async Task<IActionResult> Confirm2Fa([FromBody] TwoFaConfirmRequest req, CancellationToken ct)
+    {
+        var error = await Mediator.Send(new Confirm2FaCommand(StaffId, req.Code), ct);
+        return error is null
+            ? Ok(new { success = true })
+            : UnprocessableEntity(new { success = false, error = new { code = error } });
     }
 
     /// <summary>Exchanges a refresh token for a new admin access token pair.</summary>
@@ -179,3 +200,5 @@ public class AdminAuthController : AdminBaseController
         return Ok(new { success = true });
     }
 }
+
+public record TwoFaConfirmRequest(string Code);

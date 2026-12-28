@@ -341,7 +341,7 @@ public class StaffAdminController : AdminBaseController
         {
             null                => Ok(new { success = true, data = result.Data }),
             "ROLE_NOT_FOUND"    => NotFound(new { success = false, error = new { code = result.ErrorCode } }),
-            "INSUFFICIENT_RANK" => StatusCode(403, new { success = false, error = new { code = result.ErrorCode } }),
+            "INSUFFICIENT_RANK" or "ROLE_PROTECTED" or "CANNOT_GRANT_WHAT_YOU_LACK" => StatusCode(403, new { success = false, error = new { code = result.ErrorCode } }),
             _                   => UnprocessableEntity(new { success = false, error = new { code = result.ErrorCode } })
         };
     }

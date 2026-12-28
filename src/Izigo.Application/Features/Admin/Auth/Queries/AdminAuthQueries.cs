@@ -24,7 +24,7 @@ public class GetMeHandler(IApplicationDbContext db)
             ? new StaffRoleDto(r.Key, r.Label, r.Rank)
             : new StaffRoleDto(staff.RoleKey, staff.RoleKey, 0);
 
-        var perms = Roles.GetEffectivePermissions(staff);
+        var perms = await Roles.EffectiveAsync(db, staff, ct);
 
         return new StaffDto(
             staff.Id, staff.Name, staff.Email, staff.Phone,

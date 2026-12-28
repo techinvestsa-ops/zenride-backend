@@ -131,6 +131,8 @@ internal static class NoticesFr
         ["New co-ride booking"] = "Nouvelle réservation",
         ["Co-ride booking cancelled"] = "Réservation annulée",
         ["Document needs attention"] = "Document à revoir",
+        ["Document approved"] = "Document validé",
+        ["The new document you sent is approved."] = "Le nouveau document que vous avez envoyé est validé.",
         ["You're approved"] = "Votre compte est validé",
         ["Your documents were approved. You can go online and start earning."] = "Vos documents sont validés. Vous pouvez passer en ligne.",
         ["Application not approved"] = "Dossier non validé",

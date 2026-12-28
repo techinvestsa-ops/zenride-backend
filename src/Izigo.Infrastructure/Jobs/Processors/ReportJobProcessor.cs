@@ -1,4 +1,6 @@
+using Izigo.Application.Common.Helpers;
 using Izigo.Application.Common.Interfaces;
+using Izigo.Domain.Enums;
 using Izigo.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -49,7 +51,7 @@ public class ReportJobProcessor(
         await db.SaveChangesAsync(ct);
     }
 
-    private static async Task<string> BuildReportCsvAsync(string key, ApplicationDbContext db,
+    public static async Task<string> BuildReportCsvAsync(string key, ApplicationDbContext db,
         CancellationToken ct)
     {
         return key switch
@@ -57,7 +59,12 @@ public class ReportJobProcessor(
             "daily_trips" => await BuildDailyTripsAsync(db, ct),
             "weekly_revenue" => await BuildWeeklyRevenueAsync(db, ct),
             "payout_summary" => await BuildPayoutSummaryAsync(db, ct),
-            _ => $"report_key,generated_at\n{key},{DateTime.UtcNow:O}"
+            "driver_performance" => await BuildDriverPerformanceAsync(db, ct),
+            "kyc_queue" => await BuildApplicationsAsync(db, ct),
+            "coupon_performance" => await BuildCouponsAsync(db, ct),
+            "support_desk" => await BuildSupportAsync(db, ct),
+            "reconciliation" => await BuildReconciliationAsync(db, ct),
+            _ => throw new InvalidOperationException($"Unknown report \"{key}\".")
         };
     }
 
@@ -113,5 +120,84 @@ public class ReportJobProcessor(
         foreach (var r in rows)
             sb.AppendLine($"{r.Id},{r.DriverId},{r.Amount},{r.Status},{r.CreatedAt:O}");
         return sb.ToString();
+    }
+
+    private static string Table(string[] headings, IEnumerable<object?[]> rows) =>
+        System.Text.Encoding.UTF8.GetString(Csv.Write(headings, rows)).TrimStart('\uFEFF');
+
+    private static async Task<string> BuildDriverPerformanceAsync(ApplicationDbContext db, CancellationToken ct)
+    {
+        var rows = await db.DriverProfiles
+            .Where(d => d.KycStatus == KycStatus.Approved)
+            .OrderByDescending(d => d.TotalTripsCompleted)
+            .Select(d => new { d.Id, d.User.FirstName, d.User.LastName, d.TotalTripsCompleted, d.User.Rating, d.AcceptanceRate, d.CompletionRate, d.CancellationRate })
+            .ToListAsync(ct);
+        return Table(["driver_id", "name", "trips", "rating", "acceptance_rate", "completion_rate", "cancellation_rate"],
+            rows.Select(r => new object?[] { r.Id, $"{r.FirstName} {r.LastName}".Trim(), r.TotalTripsCompleted, r.Rating, r.AcceptanceRate, r.CompletionRate, r.CancellationRate }));
+    }
+
+    private static async Task<string> BuildApplicationsAsync(ApplicationDbContext db, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var rows = await db.DriverOnboardings
+            .Where(o => o.SubmittedAt != null && o.ReviewedAt == null)
+            .OrderBy(o => o.SubmittedAt)
+            .Select(o => new { o.DriverId, o.Driver.User.FirstName, o.Driver.User.LastName, o.SubmittedAt, Claimed = o.AssignedReviewerStaffId != null })
+            .ToListAsync(ct);
+        return Table(["driver_id", "name", "sent_at", "hours_waiting", "being_reviewed"],
+            rows.Select(r => new object?[] { r.DriverId, $"{r.FirstName} {r.LastName}".Trim(), r.SubmittedAt, Math.Round((now - r.SubmittedAt!.Value).TotalHours, 1), r.Claimed ? "yes" : "no" }));
+    }
+
+    private static async Task<string> BuildCouponsAsync(ApplicationDbContext db, CancellationToken ct)
+    {
+        var used = (await (from t in db.Trips
+                           join q in db.Quotes on t.QuoteId equals q.Id
+                           where t.JobState == JobState.Completed && q.PromoCode != null && t.FareDiscount > 0
+                           select new { t.Market, q.PromoCode, t.RiderId, t.FareDiscount }).ToListAsync(ct))
+            .GroupBy(t => (t.Market, Code: t.PromoCode!.ToUpperInvariant()))
+            .ToDictionary(g => g.Key, g => (Trips: g.Count(), Riders: g.Select(t => t.RiderId).Distinct().Count(), Cost: g.Sum(t => (long)t.FareDiscount)));
+        var coupons = await db.Coupons.OrderBy(c => c.Code).Select(c => new { c.Code, c.Market, c.IsActive, c.ExpiresAt }).ToListAsync(ct);
+        return Table(["code", "market", "switched_on", "expires_at", "completed_trips", "riders", "discount_paid_by_zenride"],
+            coupons.Select(c =>
+            {
+                var u = used.GetValueOrDefault((c.Market, c.Code.ToUpperInvariant()));
+                return new object?[] { c.Code, c.Market, c.IsActive ? "yes" : "no", c.ExpiresAt, u.Trips, u.Riders, u.Cost };
+            }));
+    }
+
+    private static async Task<string> BuildSupportAsync(ApplicationDbContext db, CancellationToken ct)
+    {
+        var cutoff = DateTime.UtcNow.AddDays(-30);
+        var rows = await db.SupportTickets
+            .Where(t => t.CreatedAt >= cutoff)
+            .OrderByDescending(t => t.CreatedAt)
+            .Select(t => new
+            {
+                t.Reference, t.Market, t.Category, t.UserRole, t.Priority, t.Status, t.CreatedAt, t.SlaDeadline,
+                FirstReply = db.SupportTicketMessages.Where(m => m.TicketId == t.Id && m.SenderType == "staff" && !m.IsInternalNote).Min(m => (DateTime?)m.CreatedAt)
+            })
+            .ToListAsync(ct);
+        return Table(["reference", "market", "category", "from", "priority", "status", "opened_at", "minutes_to_first_reply", "answer_due_at"],
+            rows.Select(r => new object?[] { r.Reference, r.Market, r.Category, r.UserRole, r.Priority, r.Status, r.CreatedAt,
+                r.FirstReply is { } at ? Math.Round((at - r.CreatedAt).TotalMinutes) : null, r.SlaDeadline }));
+    }
+
+    private static async Task<string> BuildReconciliationAsync(ApplicationDbContext db, CancellationToken ct)
+    {
+        var cutoff = DateTime.UtcNow.Date.AddDays(-30);
+        var rows = await db.Payments
+            .Where(p => p.Gateway != null && p.CreatedAt >= cutoff)
+            .GroupBy(p => new { p.Market, p.Gateway, Day = p.CreatedAt.Date, p.Currency })
+            .Select(g => new
+            {
+                g.Key.Market, g.Key.Gateway, g.Key.Day, g.Key.Currency, Payments = g.Count(),
+                Failed = g.Count(p => p.Status == PaymentStatus.Failed),
+                Collected = g.Where(p => p.Status == PaymentStatus.Succeeded).Sum(p => (long)p.Amount),
+                Checked = g.Count(p => p.IsReconciled)
+            })
+            .ToListAsync(ct);
+        return Table(["day", "market", "provider", "payments", "failed", "collected", "currency", "matched"],
+            rows.OrderByDescending(r => r.Day).ThenBy(r => r.Gateway)
+                .Select(r => new object?[] { r.Day.ToString("yyyy-MM-dd"), r.Market, r.Gateway, r.Payments, r.Failed, r.Collected, r.Currency, r.Checked }));
     }
 }

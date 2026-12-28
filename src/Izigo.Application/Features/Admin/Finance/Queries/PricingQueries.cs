@@ -107,7 +107,7 @@ public class GetCommissionHandler(IApplicationDbContext db)
             .FirstOrDefaultAsync(ct);
 
         // Return sensible defaults if no config exists yet
-        return config ?? new CommissionConfigDto(0.20m, 0.035m, "Bonus", MarketMoney.DefaultCashCap, "{}", 1,
+        return config ?? new CommissionConfigDto(0.25m, 0.035m, "Bonus", MarketMoney.DefaultCashCap, "{}", 1,
             DateTime.UtcNow, req.Market);
     }
 }

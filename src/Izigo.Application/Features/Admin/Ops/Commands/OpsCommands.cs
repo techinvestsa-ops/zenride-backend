@@ -8,7 +8,7 @@ namespace Izigo.Application.Features.Admin.Ops.Commands;
 
 // ── DTOs ─────────────────────────────────────────────────────────────────────
 
-public record OpsCommandResult(bool Success, string? ErrorCode);
+public record OpsCommandResult(bool Success, string? ErrorCode, object? Data = null);
 
 // ── POST /admin/ops/jobs/{id}/reassign ───────────────────────────────────────
 // driver_id? (omit to re-broadcast), reason — must notify both drivers and the rider
@@ -218,7 +218,7 @@ public class ForceDriverOfflineHandler(IApplicationDbContext db, IAuditService a
         var before = new { driver.IsOnline };
         driver.IsOnline = false;
 
-        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.DriverSuspend,
+        await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.DriverForcedOffline,
             "Driver", cmd.DriverId, cmd.Reason, before,
             new { IsOnline = false }, market: cmd.Market, ct: ct);
 
@@ -244,7 +244,7 @@ public class BroadcastZoneHandler(IApplicationDbContext db, IAuditService audit,
 {
     public async Task<OpsCommandResult> Handle(BroadcastZoneCommand cmd, CancellationToken ct)
     {
-        var zone = await db.Zones.FirstOrDefaultAsync(z => z.Id == cmd.ZoneId, ct);
+        var zone = await db.Zones.FirstOrDefaultAsync(z => z.Id == cmd.ZoneId && z.Market == cmd.Market, ct);
         if (zone is null) return new(false, "ZONE_NOT_FOUND");
 
         // Get online drivers near this zone (within 10 km of zone center)
@@ -269,15 +269,16 @@ public class BroadcastZoneHandler(IApplicationDbContext db, IAuditService audit,
 
         if (tokens.Any())
         {
-            await push.SendBatchAsync(tokens, "Zone Request", cmd.Message,
+            await push.SendBatchAsync(tokens, zone.Name, cmd.Message,
                 "zone_broadcast", deepLink: null, ct: ct);
         }
 
         await audit.RecordAsync(cmd.StaffId, cmd.StaffName, AuditAction.BroadcastSend,
             "Zone", cmd.ZoneId, reason: cmd.Message,
-            after: new { zone_id = cmd.ZoneId, recipients = tokens.Count, incentive = cmd.Incentive },
+            after: new { zone_id = cmd.ZoneId, drivers = nearbyDriverIds.Count, recipients = tokens.Count, incentive = cmd.Incentive },
             market: cmd.Market, ct: ct);
+        await db.SaveChangesAsync(ct);
 
-        return new(true, null);
+        return new(true, null, new { drivers = nearbyDriverIds.Count, reached = tokens.Count });
     }
 }

@@ -128,13 +128,13 @@ public class GetStaffDetailHandler(IApplicationDbContext db)
         if (staff is null) return null;
 
         AdminRoles.Roles.TryGetValue(staff.RoleKey, out var role);
-        var effective = AdminRoles.GetEffectivePermissions(
+        var effective = await AdminRoles.EffectiveAsync(db,
             new Domain.Entities.Staff
             {
                 RoleKey              = staff.RoleKey,
                 GrantedPermissions   = staff.GrantedPermissions,
                 RevokedPermissions   = staff.RevokedPermissions
-            });
+            }, ct);
 
         var sessions = await db.StaffRefreshTokens
             .Where(t => t.StaffId == req.TargetId && !t.IsRevoked && t.ExpiresAt > DateTime.UtcNow)
@@ -203,9 +203,7 @@ public class GetRolesHandler(IApplicationDbContext db)
 
         var roles = AdminRoles.Roles.Values.Select(r =>
         {
-            var perms = customizations.TryGetValue(r.Key, out var json)
-                ? JsonSerializer.Deserialize<string[]>(json) ?? r.Permissions
-                : r.Permissions;
+            var perms = AdminRoles.BaseFor(r.Key, customizations.GetValueOrDefault(r.Key));
 
             return (object)new
             {
@@ -213,6 +211,8 @@ public class GetRolesHandler(IApplicationDbContext db)
                 label            = r.Label,
                 rank             = r.Rank,
                 permissions      = perms,
+                default_permissions = r.Permissions,
+                edited           = !perms.ToHashSet().SetEquals(r.Permissions),
                 permission_count = perms.Length,
                 member_count     = memberCounts.TryGetValue(r.Key, out var cnt) ? cnt : 0,
                 assignable_by_me = actorRank > r.Rank

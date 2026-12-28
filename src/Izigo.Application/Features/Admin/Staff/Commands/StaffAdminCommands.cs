@@ -219,7 +219,7 @@ public class SetStaffPermissionsHandler(IApplicationDbContext db, IAuditService 
         var actor = await db.Staff.FirstOrDefaultAsync(s => s.Id == cmd.ActorId, ct);
         if (actor is null) return new(false, "ACTOR_NOT_FOUND");
 
-        var actorEffective = AdminRoles.GetEffectivePermissions(actor).ToHashSet();
+        var actorEffective = (await AdminRoles.EffectiveAsync(db, actor, ct)).ToHashSet();
 
         // Cannot grant what you don't hold
         var cannotGrant = cmd.Granted.FirstOrDefault(p => !actorEffective.Contains(p));
@@ -251,7 +251,7 @@ public class SetStaffPermissionsHandler(IApplicationDbContext db, IAuditService 
                 target.RevokedPermissions.Add(p);
         }
 
-        var effective = AdminRoles.GetEffectivePermissions(target);
+        var effective = await AdminRoles.EffectiveAsync(db, target, ct);
 
         await audit.RecordAsync(cmd.ActorId, cmd.ActorName, AuditAction.StaffPermissionChange,
             "Staff", cmd.TargetId, reason: cmd.Reason,
@@ -587,13 +587,27 @@ public class UpdateRolePermissionsHandler(IApplicationDbContext db, IAuditServic
         if (string.IsNullOrWhiteSpace(cmd.Reason))
             return new(false, "REASON_REQUIRED");
 
+        // Someone must always be able to put things right.
+        if (cmd.RoleKey == "super_admin") return new(false, "ROLE_PROTECTED");
+
+        var wanted = cmd.Permissions.Distinct().ToArray();
+        if (wanted.Except(AdminRoles.AllPermissions).Any()) return new(false, "INVALID_PERMISSION");
+        if (wanted.Length == 0) return new(false, "PERMISSION_REQUIRED");
+
         var memberCount = await db.Staff.CountAsync(s => s.RoleKey == cmd.RoleKey, ct);
 
         var existing = await db.StaffRoleCustomizations
             .FirstOrDefaultAsync(r => r.RoleKey == cmd.RoleKey, ct);
 
-        var before = existing?.PermissionsJson;
-        var json   = JsonSerializer.Serialize(cmd.Permissions);
+        // Nobody hands out, through a role, what they do not hold themselves.
+        var current = AdminRoles.BaseFor(cmd.RoleKey, existing?.PermissionsJson);
+        var actor   = await db.Staff.FirstOrDefaultAsync(s => s.Id == cmd.ActorId, ct);
+        if (actor is null) return new(false, "ACTOR_NOT_FOUND");
+        if (wanted.Except(current).Except(await AdminRoles.EffectiveAsync(db, actor, ct)).Any())
+            return new(false, "CANNOT_GRANT_WHAT_YOU_LACK");
+
+        var before = JsonSerializer.Serialize(current);
+        var json   = JsonSerializer.Serialize(wanted);
 
         if (existing is null)
         {
@@ -619,7 +633,7 @@ public class UpdateRolePermissionsHandler(IApplicationDbContext db, IAuditServic
         return new(true, null, new
         {
             role_key     = cmd.RoleKey,
-            permissions  = cmd.Permissions,
+            permissions  = wanted,
             member_count = memberCount
         });
     }

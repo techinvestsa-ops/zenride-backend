@@ -178,12 +178,13 @@ public class GetCoRideRequestsHandler(IApplicationDbContext db)
     public async Task<object> Handle(GetCoRideRequestsQuery req, CancellationToken ct)
     {
         var perPage = Math.Max(1, Math.Min(100, req.PerPage));
-        var query   = db.CoRideRequests.Where(r => r.Status == CoRideRequestStatus.Searching);
+        var query   = db.CoRideRequests.Where(r => r.Status == CoRideRequestStatus.Searching &&
+                                                     r.DepartureWindowTo >= DateTime.UtcNow);
         var total   = await query.CountAsync(ct);
         var lastPage = (int)Math.Ceiling((double)total / perPage);
 
         var requests = await query
-            .OrderBy(r => r.CreatedAt)
+            .OrderBy(r => r.DepartureWindowFrom)
             .Skip((req.Page - 1) * perPage).Take(perPage)
             .Select(r => new { r.Id, r.RiderId, r.PickupLabel, r.DropoffLabel,
                                r.SeatsNeeded, r.DepartureWindowFrom, r.DepartureWindowTo, r.Status })

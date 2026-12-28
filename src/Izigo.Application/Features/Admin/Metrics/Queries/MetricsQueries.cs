@@ -25,8 +25,9 @@ public record ConversionDto(int Total, int Converted, decimal Pct);
 public record FunnelsDto(ConversionDto SignupToFirstTrip, ConversionDto RequestToCompleted,
     IEnumerable<FunnelStepDto> KycDropOff);
 
-public record CohortWeekDto(int Week, decimal TripsPerUser);
-public record CohortDto(string Label, int SignupCount, IEnumerable<CohortWeekDto> WeeksSince);
+/// <param name="Riders">How many of the group took a trip that week.</param>
+public record CohortWeekDto(int Week, int Riders, decimal Percent);
+public record CohortDto(string Label, DateTime WeekStart, int SignupCount, IEnumerable<CohortWeekDto> WeeksSince);
 
 // ── GET /admin/metrics/kpis ───────────────────────────────────────────────────
 
@@ -303,7 +304,6 @@ public class GetAlertsHandler(IApplicationDbContext db) : IRequestHandler<GetAle
         var expiringDocs = await db.DriverDocuments
             .CountAsync(d => d.Status == OnboardingStepStatus.Approved
                           && d.ExpiresAt.HasValue
-                          && d.ExpiresAt.Value >= now
                           && d.ExpiresAt.Value <= thirtyDays, ct);
 
         var pastSla = await db.SupportTickets
@@ -418,7 +418,8 @@ public class GetCohortsHandler(IApplicationDbContext db) : IRequestHandler<GetCo
     public async Task<object> Handle(GetCohortsQuery req, CancellationToken ct)
     {
         // Last 8 signup cohort weeks
-        var eightWeeksAgo = DateTime.UtcNow.AddDays(-56);
+        var now = DateTime.UtcNow;
+        var eightWeeksAgo = GetIsoWeekStart(now).AddDays(-49);
 
         var riders = await db.Users
             .Where(u => u.Role == UserRole.Rider && u.CreatedAt >= eightWeeksAgo)
@@ -442,19 +443,20 @@ public class GetCohortsHandler(IApplicationDbContext db) : IRequestHandler<GetCo
                 var count     = riderIds.Count;
                 var label     = $"W{GetIsoWeek(weekStart)} {weekStart.Year}";
 
-                var weeksSince = Enumerable.Range(0, 8).Select(w =>
+                // Only weeks that have begun: a zero for a week still to come would read as "nobody came back".
+                var weeksSince = Enumerable.Range(0, 8).Where(w => weekStart.AddDays(w * 7) <= now).Select(w =>
                 {
                     var weekS = weekStart.AddDays(w * 7);
                     var weekE = weekS.AddDays(7);
-                    var trips = tripsByRider
+                    var active = tripsByRider
                         .Where(t => riderIds.Contains(t.RiderId)
                                  && t.CompletedAt >= weekS
                                  && t.CompletedAt < weekE)
-                        .Count();
-                    return new CohortWeekDto(w, count > 0 ? Math.Round((decimal)trips / count, 2) : 0);
-                });
+                        .Select(t => t.RiderId).Distinct().Count();
+                    return new CohortWeekDto(w, active, Math.Round(active * 100m / count, 1));
+                }).ToArray();
 
-                return new CohortDto(label, count, weeksSince);
+                return new CohortDto(label, weekStart, count, weeksSince);
             })
             .ToArray();
 

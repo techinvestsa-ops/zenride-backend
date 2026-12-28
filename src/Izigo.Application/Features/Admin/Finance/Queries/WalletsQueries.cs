@@ -20,7 +20,7 @@ public record LedgerEntryDto(string Id, string Type, long Amount, long BalanceAf
     string? ReferenceId, string? CreatedBy, string? Reason, DateTime CreatedAt);
 
 public record WalletAdjustmentDto(string WalletId, string AccountName, string Kind,
-    long Amount, string Direction, string? Reason, string? ActorId, DateTime CreatedAt);
+    long Amount, string Direction, string? Reason, string? ActorId, DateTime CreatedAt, string? ActorName = null);
 
 // ── GET /admin/wallets ────────────────────────────────────────────────────────
 // Filters: kind=rider|driver, min_balance, frozen
@@ -214,7 +214,7 @@ public class GetWalletAdjustmentsHandler(IApplicationDbContext db)
                     $"{u.FirstName} {u.LastName}", "rider",
                     x.t.Amount,
                     x.t.Amount >= 0 ? "credit" : "debit",
-                    x.t.Reason, x.t.CreatedBy, x.t.CreatedAt))
+                    x.t.Reason, x.t.CreatedBy, x.t.CreatedAt, null))
             .ToListAsync(ct);
 
         // Driver wallet adjustments
@@ -228,12 +228,12 @@ public class GetWalletAdjustmentsHandler(IApplicationDbContext db)
         var driverAdj = await driverQuery
             .Join(db.DriverWallets, t => t.DriverWalletId, w => w.Id, (t, w) =>
                 new { t, w.DriverId })
-            .Join(db.DriverProfiles, x => x.DriverId, d => d.UserId, (x, d) =>
+            .SelectMany(x => db.DriverProfiles.Where(d => d.UserId == x.DriverId || d.Id == x.DriverId), (x, d) =>
                 new WalletAdjustmentDto(x.t.DriverWalletId,
                     $"{d.User.FirstName} {d.User.LastName}", "driver",
                     x.t.Amount,
                     x.t.Amount >= 0 ? "credit" : "debit",
-                    x.t.Reason, x.t.CreatedBy, x.t.CreatedAt))
+                    x.t.Reason, x.t.CreatedBy, x.t.CreatedAt, null))
             .ToListAsync(ct);
 
         var all = riderAdj.Concat(driverAdj)
@@ -242,6 +242,10 @@ public class GetWalletAdjustmentsHandler(IApplicationDbContext db)
         var total    = all.Count;
         var lastPage = (int)Math.Ceiling((double)total / perPage);
         var paged    = all.Skip((req.Page - 1) * perPage).Take(perPage).ToArray();
+
+        var staffIds = paged.Select(a => a.ActorId).Distinct().ToList();
+        var staff    = await db.Staff.Where(s => staffIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+        paged = paged.Select(a => a with { ActorName = staff.GetValueOrDefault(a.ActorId ?? "") }).ToArray();
 
         return AdminApiResponse.Ok(paged, new AdminPagedMeta(req.Page, perPage, total, lastPage));
     }
