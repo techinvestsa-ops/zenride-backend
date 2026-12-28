@@ -252,7 +252,8 @@ public static class ServiceExtensions
             c.Timeout = TimeSpan.FromSeconds(30);
         });
         services.AddHttpClient("maps");
-        services.AddHttpClient("website");
+        // A build hook address is a secret, and the default logging writes addresses down.
+        services.AddHttpClient("website").RemoveAllLoggers();
         services.AddScoped<IWebsite, Website>();
         services.AddHttpClient("sms");
         return services;
