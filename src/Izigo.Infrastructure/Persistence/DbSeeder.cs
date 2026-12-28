@@ -49,6 +49,7 @@ public static class DbSeeder
         await SeedFeatureFlagsAsync(db, logger);
         await SeedCiZonesAsync(db, logger);
         await SeedCiContentAsync(db, logger);
+        await SeedBlogAsync(db, logger);
     }
 
     /// <summary>
@@ -431,6 +432,37 @@ public static class DbSeeder
     }
 
     // ── Sample CMS pages (ci) ─────────────────────────────────────────────────
+
+    /// <summary>
+    /// The articles the website started with, so the team can change them in the dashboard.
+    /// Published posts are never deleted, so this runs once.
+    /// </summary>
+    public static async Task SeedBlogAsync(ApplicationDbContext db, ILogger logger)
+    {
+        if (await db.BlogPosts.AnyAsync()) return;
+        var files = typeof(DbSeeder).Assembly;
+        foreach (var name in files.GetManifestResourceNames().Where(n => n.StartsWith("blog/") && n.EndsWith(".en.md")))
+        {
+            var (en, bodyEn) = Read(name);
+            var (fr, bodyFr) = Read(name.Replace(".en.md", ".fr.md"));
+            db.BlogPosts.Add(new BlogPost
+            {
+                Slug = name["blog/".Length..^".en.md".Length], Category = en["category"], Order = int.Parse(en["order"]),
+                TitleEn = en["title"], IntroEn = en["intro"], BodyEn = bodyEn,
+                TitleFr = fr["title"], IntroFr = fr["intro"], BodyFr = bodyFr,
+                IsPublished = true, UpdatedByName = "ZenRide",
+                PublishedAt = DateTime.SpecifyKind(DateTime.ParseExact(en["date"], "yyyy-MM-dd", null), DateTimeKind.Utc),
+            });
+        }
+        logger.LogInformation("[Seed] Added {Count} rows for the blog.", await db.SaveChangesAsync());
+
+        (Dictionary<string, string> Meta, string Body) Read(string name)
+        {
+            using var reader = new StreamReader(files.GetManifestResourceStream(name)!);
+            var parts = reader.ReadToEnd().Replace("\r", "").Split("---\n", 3);
+            return (parts[1].Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(": ", 2)).ToDictionary(l => l[0], l => l[1].Trim()), parts[2].Trim());
+        }
+    }
 
     private static async Task SeedCiContentAsync(ApplicationDbContext db, ILogger logger)
     {

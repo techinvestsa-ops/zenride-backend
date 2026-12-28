@@ -72,6 +72,7 @@ public interface IApplicationDbContext
     // Config
     DbSet<PlatformConfig> PlatformConfigs { get; }
     DbSet<AppPage> AppPages { get; }
+    DbSet<BlogPost> BlogPosts { get; }
     DbSet<OnboardingSlide> OnboardingSlides { get; }
     DbSet<Banner> Banners { get; }
 

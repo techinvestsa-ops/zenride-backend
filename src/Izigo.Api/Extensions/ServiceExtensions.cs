@@ -252,6 +252,8 @@ public static class ServiceExtensions
             c.Timeout = TimeSpan.FromSeconds(30);
         });
         services.AddHttpClient("maps");
+        services.AddHttpClient("website");
+        services.AddScoped<IWebsite, Website>();
         services.AddHttpClient("sms");
         return services;
     }

@@ -59,6 +59,15 @@ public interface IFileStorageService
     string GetSignedUrl(string fileKey, int expiryMinutes = 15);
 }
 
+/// <summary>The public website, which is built again to show a changed article.</summary>
+public interface IWebsite
+{
+    bool Connected { get; }
+    string? Url { get; }
+    /// <returns>started, not_connected or failed. Never throws: the article is saved already.</returns>
+    Task<string> RebuildAsync(CancellationToken ct = default);
+}
+
 public interface IGeoService
 {
     Task<GeoAutocompleteResult[]> AutocompleteAsync(string q, double lat, double lng,

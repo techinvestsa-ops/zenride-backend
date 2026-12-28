@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace Izigo.Infrastructure.Services;
 
 // Stores files on the local disk and serves them at /uploads (see Program.cs).
-// Profile photos are public. Everything else (ID scans, reports) opens only with
+// Profile photos and blog pictures are public. Everything else (ID scans, reports) opens only with
 // a link from GetSignedUrl, which expires. Move to Azure Blob / S3 before running
 // more than one API instance: the disk is not shared.
 public class LocalFileStorageService(
@@ -88,9 +88,8 @@ public class LocalFileStorageService(
     private string PublicUrl(string normalizedKey) =>
         UsesBaseUrl ? $"{_baseUrl}/{normalizedKey}" : $"{UploadsPath}/{normalizedKey}";
 
-    private const string PublicPrefix = "avatars/";
-
-    private static bool IsPublic(string key) => key.StartsWith(PublicPrefix, StringComparison.Ordinal);
+    private static bool IsPublic(string key) =>
+        key.StartsWith("avatars/", StringComparison.Ordinal) || key.StartsWith("blog/", StringComparison.Ordinal);
 
     /// <summary>Whether a request for /uploads/{key} may be served.</summary>
     public static bool MayServe(IConfiguration config, string key, string? exp, string? sig)

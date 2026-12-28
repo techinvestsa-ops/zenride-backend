@@ -61,6 +61,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<DeviceDiagnostic> DeviceDiagnostics => Set<DeviceDiagnostic>();
     public DbSet<PlatformConfig> PlatformConfigs => Set<PlatformConfig>();
     public DbSet<AppPage> AppPages => Set<AppPage>();
+    public DbSet<BlogPost> BlogPosts => Set<BlogPost>();
     public DbSet<OnboardingSlide> OnboardingSlides => Set<OnboardingSlide>();
     public DbSet<Banner> Banners => Set<Banner>();
     public DbSet<Staff> Staff => Set<Staff>();
@@ -100,6 +101,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         // Every open tracking page asks by token every few seconds.
         modelBuilder.Entity<SosNote>().HasIndex(n => n.IncidentId);
         modelBuilder.Entity<AppPage>().Property(p => p.IsPublished).HasDefaultValue(true);
+        modelBuilder.Entity<BlogPost>().Property(p => p.Slug).HasMaxLength(80);
+        modelBuilder.Entity<BlogPost>().HasIndex(p => p.Slug).IsUnique();
         modelBuilder.Entity<TripShare>().Property(s => s.Token).HasMaxLength(64);
         modelBuilder.Entity<TripShare>().HasIndex(s => s.Token).IsUnique();
         modelBuilder.Entity<TripShare>().HasIndex(s => s.SubjectId);

@@ -7,6 +7,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The first articles, put in the database once -->
+    <EmbeddedResource Include="Persistence\Blog\*.md" LogicalName="blog/%(Filename)%(Extension)" WithCulture="false" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Izigo.Application\Izigo.Application.csproj" />
   </ItemGroup>
 

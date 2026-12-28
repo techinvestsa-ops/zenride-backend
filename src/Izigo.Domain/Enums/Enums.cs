@@ -120,5 +120,6 @@ public enum AuditAction
     SupportTicketAction, BroadcastAction,
     // Stored as numbers: only ever add at the end.
     TripSharingStop,
-    DriverEdit, DriverForcedOffline, RiderUnflag, DocumentReview, DataExport
+    DriverEdit, DriverForcedOffline, RiderUnflag, DocumentReview, DataExport,
+    BlogChange
 }
