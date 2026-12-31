@@ -1,3 +1,4 @@
+
 name: Build and Deploy Zenride API
 
 on:
@@ -21,6 +22,7 @@ jobs:
       SMS_API_KEY: ${{ secrets.SMS_API_KEY }}
       FCM_PROJECT_ID: ${{ secrets.FCM_PROJECT_ID }}
       FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
+
     steps:
       - uses: actions/checkout@v4
 
@@ -102,7 +104,8 @@ jobs:
               "Cors__Origins__0=http://localhost:3000" \
               "Cors__Origins__1=https://admin-dashboard-tisa.azurewebsites.net" \
               "Cors__Origins__2=https://admin.zenride.app" \
-              "Email__BaseUrl=https://admin-dashboard-tisa.azurewebsites.net" \
+              "Cors__Origins__3=https://admin-dashboard-tisa-v2.azurewebsites.net" \
+              "Email__BaseUrl=https://admin-dashboard-tisa-v2.azurewebsites.net" \
             --output none
 
       - name: Deploy to Azure App Service
